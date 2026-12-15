@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cathamip"
+version = "0.0.1"
+readme = "README.md"
+authors = [{ name = "Taishiro Wakamiya" }, { name = "Atsushi Ishikawa" }]
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+requires-python = ">=3.11"
+description = "Atomistic energies, forces, stress, and spin-polarized OpenMX Hamiltonians"
+dependencies = ["numpy>=1.25.2", "scipy>=1.16", "ase>=3.24", "torch>=2.5", "e3nn>=0.6,<0.7"]
+
+[project.urls]
+Repository = "https://github.com/ishikawa-group/cathamip"
+Paper = "https://arxiv.org/abs/2612.21401"
+Changelog = "https://github.com/ishikawa-group/cathamip/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+torchsim = [
+    "torch>=2.8; python_version >= '3.12'",
+    "torch-sim-atomistic>=0.6.2,<0.7; python_version >= '3.12'",
+]
+test = ["pytest>=8"]
+plot = ["matplotlib>=3.9"]
+
+[tool.setuptools.package-data]
+cathamip = ["resources/*.json", "resources/*.npz", "resources/D3-NOTICE.txt", "resources/cathamip_pbe_v1_ft.pt", "resources/*.zip", "resources/MODEL_CARD.md"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]

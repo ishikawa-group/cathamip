@@ -1,0 +1,5 @@
+graft tests
+include uv.lock
+include CHANGELOG.md
+recursive-include tutorial/fine_tuning *.py *.md *.npz *.png *.csv *.json
+global-exclude *.py[cod]

@@ -1,0 +1,696 @@
+"""Electronic structure of ASE systems. Energies are in eV and fractional k points are
+in reciprocal lattice units.
+"""
+
+import ctypes
+import os
+from functools import cache, partial
+
+import numpy as np
+import torch
+from ase.dft.kpoints import BandPath, monkhorst_pack
+from ase.spectrum.band_structure import BandStructure
+from scipy.special import expit
+
+from ..openmx.topology import BASIS
+from .solver import BlochBlocks, _gap_mu, _solve
+
+KB = 8.617333262145e-5  # eV/K
+
+
+@cache
+def _batched_eigh_safe():
+    """Check the cuSOLVER library loaded by PyTorch. Diagonalize one matrix at a time if its
+    version is unknown.
+    """
+    if torch.version.hip:
+        return True
+    for major in (11, 12):
+        try:
+            if os.name == "nt":
+                lib = ctypes.WinDLL(f"cusolver64_{major}.dll")
+            else:
+                lib = ctypes.CDLL(f"libcusolver.so.{major}", mode=os.RTLD_NOLOAD)
+            version = []
+            for field in range(3):
+                value = ctypes.c_int()
+                if lib.cusolverGetProperty(field, ctypes.byref(value)):
+                    return False
+                version.append(value.value)
+            return tuple(version) >= (11, 7, 3)
+        except (AttributeError, OSError):
+            continue
+    return False
+
+
+def _solve_cuda_batches(ids, solve, device, channels):
+    """Estimate batch size from the additional memory for one k point and retry
+    unprocessed points after an OOM.
+    """
+    if len(ids) == 1:
+        solve(ids)
+        return
+    torch.cuda.reset_peak_memory_stats(device)
+    base = torch.cuda.memory_allocated(device)
+    solve(ids[:1])
+    peak = max(1, torch.cuda.max_memory_allocated(device) - base)
+    free, _ = torch.cuda.mem_get_info(device)
+    step = (
+        max(1, min(48 // channels, int(0.8 * free) // peak))
+        if _batched_eigh_safe()
+        else 1
+    )
+    ids = ids[1:]
+    while len(ids):
+        size = min(step, len(ids))
+        try:
+            solve(ids[:size])
+        except RuntimeError as exc:
+            # CUDA library workspace allocation failures can surface as a generic RuntimeError.
+            oom = isinstance(exc, torch.cuda.OutOfMemoryError) or any(
+                code in str(exc)
+                for code in (
+                    "CUSOLVER_STATUS_ALLOC_FAILED",
+                    "CUBLAS_STATUS_ALLOC_FAILED",
+                )
+            )
+            if size == 1 or not oom:
+                raise
+        else:
+            ids = ids[size:]
+            continue
+        # Retry the same k points after the traceback releases the work tensors.
+        torch.cuda.empty_cache()
+        step = size // 2
+
+
+def sampling(atoms, kpts, kspacing, kweights):
+    """Build k points and normalized weights from a Monkhorst–Pack mesh or fractional
+    coordinates.
+    """
+    if not np.isfinite(kspacing) or kspacing <= 0:
+        raise ValueError("kspacing must be a positive finite value in Å⁻¹")
+
+    if kpts is None:
+        lengths = 2 * np.pi * np.linalg.norm(atoms.cell.reciprocal(), axis=1)
+        kpts = np.where(
+            atoms.pbc, np.maximum(1, np.ceil(lengths / kspacing)), 1
+        ).astype(int)
+    kpts_error = (
+        "Specify kpts as three positive integers or as a nonempty array of shape (K, 3) "
+        "containing finite fractional coordinates."
+    )
+    try:
+        values = np.asarray(kpts)
+        if values.ndim == 2:
+            values = np.array(kpts, dtype=float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(kpts_error) from exc
+
+    if values.shape == (3,):
+        if values.dtype.kind not in "iu" or (values < 1).any():
+            raise ValueError(
+                "Specify the kpts mesh as three positive integers. "
+                "Enclose a single point in double brackets, for example kpts=[[0.5, 0, 0]]."
+            )
+        if kweights is not None:
+            raise ValueError(
+                "To use kweights, specify fractional coordinates in kpts as an array of shape (K, 3)"
+            )
+        mesh = tuple(map(int, values))
+        points = monkhorst_pack(mesh)
+    elif (
+        values.ndim == 2
+        and values.shape[1] == 3
+        and len(values)
+        and np.isfinite(values).all()
+    ):
+        mesh, points = None, values
+    else:
+        raise ValueError(kpts_error)
+
+    weights_error = "kweights must be a one-dimensional array with one positive finite weight per k point"
+    try:
+        weights = (
+            np.ones(len(points))
+            if kweights is None
+            else np.asarray(kweights, dtype=float)
+        )
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(weights_error) from exc
+    if (
+        weights.shape != (len(points),)
+        or not np.isfinite(weights).all()
+        or (weights <= 0).any()
+    ):
+        raise ValueError(weights_error)
+    return mesh, points, weights / weights.sum()
+
+
+def _window(values):
+    bounds = np.asarray(values, dtype=float)
+    if bounds.shape != (2,) or not np.isfinite(bounds).all() or bounds[0] >= bounds[1]:
+        raise ValueError(
+            "Specify window as (lower, upper) in eV relative to the Fermi level μ. "
+            "Both bounds must be finite and the lower bound must be smaller than the upper bound."
+        )
+    return tuple(bounds)
+
+
+def _axes(ax):
+    try:
+        import matplotlib.pyplot as plt
+    except ImportError as exc:
+        raise ImportError("For plotting, run pip install 'cathamip[plot]'") from exc
+    return plt.subplots()[1] if ax is None else ax
+
+
+class ElectronicStructure:
+    """Eigenvalues by spin, k point, and level, with projection weights by atom and
+    angular momentum.
+
+    Create this object with CatHamIPCalculator.get_electronic_structure. If
+    spin_resolved=False, H↑ = H↓. kmesh gives the mesh dimensions (None for explicit
+    points), and kspacing is the requested spacing (Å⁻¹). kpoints contains the
+    fractional coordinates used, with shape (K, 3), and kweights sums to 1.
+    get_fermi_level() gives the Fermi level μ on the absolute energy scale.
+    Eigenvectors are released after each batch of k points.
+    """
+
+    def __init__(
+        self,
+        atoms,
+        prediction,
+        device,
+        *,
+        spin_resolved,
+        kmesh,
+        kspacing,
+        kpoints,
+        kweights,
+        sigma,
+        temperature,
+        tau,
+        window,
+        reference,
+        projection,
+        electrons,
+        max_matrices,
+    ):
+        if (
+            not np.isfinite([sigma, temperature, tau, electrons]).all()
+            or min(sigma, temperature, electrons) <= 0
+            or tau < 0
+        ):
+            raise ValueError(
+                "The electron count (electrons), Gaussian width (sigma), and electronic temperature "
+                "(temperature) must be positive and finite. The basis reduction threshold tau must be finite and nonnegative."
+            )
+        if not (
+            isinstance(max_matrices, str)
+            and max_matrices == "auto"
+            or isinstance(max_matrices, (int, np.integer))
+            and max_matrices >= 1
+        ):
+            raise ValueError("max_matrices must be 'auto' or a positive integer")
+        if projection not in ("mulliken", "lowdin"):
+            raise ValueError("projection must be 'mulliken' or 'lowdin'")
+        self.kmesh, self.kspacing = kmesh, kspacing
+        self.kpoints, self.kweights = kpoints, kweights
+        self.sigma, self.temperature, self.tau = sigma, temperature, tau
+        self.electrons, self.window = electrons, _window(window)
+        self.reference, self.projection = reference, projection
+        self.spin_resolved, self.max_matrices = spin_resolved, max_matrices
+        self._atoms = atoms.copy()
+        self._symbols = np.array(atoms.get_chemical_symbols())
+        r = prediction.record
+        self._model_moments = prediction.moments
+        channels = (
+            [
+                r.h0 + prediction.mean + prediction.diff,
+                r.h0 + prediction.mean - prediction.diff,
+            ]
+            if spin_resolved
+            else [r.h0 + prediction.mean]
+        )
+        # If the spin splitting is exactly zero, diagonalize the common Hermitian matrix only once.
+        identical_spins = spin_resolved and np.array_equal(channels[0], channels[1])
+        self._blocks = BlochBlocks(
+            r, channels[:1] if identical_spins else channels, device
+        )
+        # Assign each PAO using the same 26-slot basis table as the model.
+        ell = np.repeat(np.arange(4), [3, 6, 10, 7])
+        groups = np.concatenate(
+            [4 * i + ell[BASIS[z]["slots"]] for i, z in enumerate(r.z)]
+        )
+        self._levels, self._weights = self._bands(kpoints, groups)
+        valid = np.isfinite(self._levels)
+        degeneracy = 1 if spin_resolved else 2
+        if electrons >= degeneracy * np.einsum("skn,k->", valid, kweights):
+            raise ValueError(
+                "The reduced basis has too few states for the specified electron count"
+            )
+        self._mu = _gap_mu(
+            np.where(valid, self._levels, 0),
+            valid,
+            kweights,
+            electrons / degeneracy,
+            KB * temperature,
+        )
+        if reference == "fermi":
+            self._origin = self._mu
+        elif reference == "absolute":
+            self._origin = 0.0
+        elif isinstance(reference, (float, int, np.number)) and np.isfinite(reference):
+            self._origin = float(reference)
+        else:
+            raise ValueError(
+                "reference must be 'fermi', 'absolute', or a finite energy in eV"
+            )
+        self._occupation = np.where(
+            valid, expit((self._mu - self._levels) / (KB * temperature)), 0
+        )
+        self._path_levels = {
+            tuple(k): self._levels[:, i] for i, k in enumerate(kpoints)
+        }
+
+    @torch.no_grad()
+    def _bands(self, kpoints, groups=None):
+        blocks = self._blocks
+        device = blocks.device
+        channels = blocks.channels
+        # When the real-space matrices are real-valued, eigenpairs at −k are the complex
+        # conjugates of
+        # those at k and have the same real projection weights. Use only exact matches
+        # and inversion partners to avoid rounding or merging nearby explicit points.
+        unique = {}
+        index = []
+        for point in kpoints:
+            key = tuple(point)
+            reverse = tuple(-point)
+            index.append(
+                unique[reverse]
+                if reverse in unique
+                else unique.setdefault(key, len(unique))
+            )
+        points = np.asarray(list(unique))
+        shape = (channels, len(points))
+        levels = np.empty((*shape, blocks.n))
+        weights = None
+        grouped = None
+        if groups is not None:
+            count = 4 * len(self._atoms)
+            grouped = (torch.as_tensor(groups, device=device), count)
+            weights = np.empty((*shape, count, blocks.n))
+
+        def solve(ids, real):
+            ks = torch.as_tensor(points[ids], dtype=torch.float64, device=device)
+            matrices = blocks.at(ks, real=real)
+            e, w, *_ = _solve(
+                matrices[:, 1:],
+                matrices[:, 0],
+                self.tau,
+                groups=grouped,
+                lowdin=grouped is not None and self.projection == "lowdin",
+            )
+            levels[:, ids] = e.transpose(0, 1).cpu().numpy()
+            if weights is not None:
+                weights[:, ids] = w.transpose(0, 1).cpu().numpy()
+
+        # Identify half-integer coordinates exactly. Measure real and complex workspaces
+        # separately.
+        real_points = (np.remainder(points, 0.5) == 0).all(axis=1)
+        auto = self.max_matrices == "auto"
+        for real in (bool(real_points[0]), not bool(real_points[0])):
+            ids = np.flatnonzero(real_points == real)
+            if not len(ids):
+                continue
+            if device.type == "cuda" and auto:
+                _solve_cuda_batches(ids, partial(solve, real=real), device, channels)
+            else:
+                step = max(1, (4 if auto else self.max_matrices) // channels)
+                for start in range(0, len(ids), step):
+                    solve(ids[start : start + step], real)
+        if len(points) < len(kpoints):
+            levels = levels[:, index]
+            if weights is not None:
+                weights = weights[:, index]
+        if self.spin_resolved and channels == 1:
+            levels = np.repeat(levels, 2, axis=0)
+            if weights is not None:
+                weights = np.repeat(weights, 2, axis=0)
+        return levels, weights
+
+    def get_hamiltonian(self, k=(0.0, 0.0, 0.0)):
+        """Return (H↑, H↓, S) at fractional k (default Γ), each a complex (N, N) matrix.
+
+        H uses the absolute energy scale in hartrees (Ha). S is dimensionless.
+        """
+        k = np.asarray(k, dtype=float)
+        if k.shape != (3,) or not np.isfinite(k).all():
+            raise ValueError("Specify k as three finite fractional coordinates")
+        ks = torch.as_tensor(k[None], device=self._blocks.device)
+        real = bool((np.remainder(k, 0.5) == 0).all())
+        matrices = (
+            self._blocks.at(ks, real=real)[0]
+            .cpu()
+            .numpy()
+            .astype(np.complex128, copy=False)
+        )
+        down = matrices[-1]
+        if self.spin_resolved and len(matrices) == 2:
+            down = down.copy()
+        return matrices[1], down, matrices[0]
+
+    def get_fermi_level(self):
+        """Return the absolute Fermi level μ (eV) giving the specified electron count
+        with Fermi–Dirac occupations.
+        """
+        return self._mu
+
+    def _spin(self, spin):
+        if spin in ("up", 0):
+            return 0
+        if spin in ("down", 1):
+            return int(self.spin_resolved)
+        raise ValueError("spin must be 'up', 'down', or None")
+
+    def get_eigenvalues(self, spin=None):
+        """Return eigenvalues (eV) relative to the chosen origin, shaped (2, K, N) or
+        (K, N) for one spin.
+
+        Levels discarded during basis reduction are NaN.
+        """
+        levels = self._levels - self._origin
+        if spin is not None:
+            return levels[self._spin(spin)]
+        return levels if self.spin_resolved else np.repeat(levels, 2, axis=0)
+
+    def _selection(self, indices, elements, orbitals):
+        ids = np.arange(len(self._atoms)) if indices is None else np.atleast_1d(indices)
+        if (
+            ids.ndim != 1
+            or ids.dtype.kind not in "iu"
+            or (ids < 0).any()
+            or (ids >= len(self._atoms)).any()
+            or len(set(ids)) != len(ids)
+        ):
+            raise ValueError("indices must be unique, zero-based atom indices")
+        if elements is not None:
+            names = np.atleast_1d(elements)
+            if not set(names) <= set(self._symbols):
+                raise ValueError(
+                    "The selection includes an element absent from the structure"
+                )
+            ids = ids[np.isin(self._symbols[ids], names)]
+        if not len(ids):
+            raise ValueError("No atoms selected for projection")
+        names = list("spdf") if orbitals is None else np.atleast_1d(orbitals)
+        if not len(names) or not set(names) <= set("spdf"):
+            raise ValueError(
+                "orbitals must be a sequence drawn from 's', 'p', 'd', and 'f'"
+            )
+        angular = np.flatnonzero(np.isin(list("spdf"), names))
+        return ids, (4 * ids[:, None] + angular).ravel()
+
+    def _mass(self, groups, spin, occupied=False):
+        mass = (
+            np.isfinite(self._levels)
+            if groups is None
+            else self._weights[:, :, groups, :].sum(axis=2)
+        )
+        mass = mass * self.kweights[None, :, None]
+        if occupied:
+            mass *= self._occupation
+        if spin is None:
+            return mass if self.spin_resolved else mass * 2, self._levels
+        i = self._spin(spin)
+        return mass[i], self._levels[i]
+
+    def _dos(self, groups, spin, grid, sigma, occupied):
+        sigma = self.sigma if sigma is None else sigma
+        if not np.isfinite(sigma) or sigma <= 0:
+            raise ValueError(
+                "The Gaussian width (sigma) must be a positive finite value in eV"
+            )
+        mass, levels = self._mass(groups, spin, occupied)
+        valid = np.isfinite(levels)
+        energies, mass = levels[valid] - self._origin, mass[valid]
+        if grid is None:
+            lo, hi = energies.min() - 8 * sigma, energies.max() + 8 * sigma
+            grid = np.linspace(
+                lo, hi, max(2, 1 + int(np.ceil((hi - lo) / (sigma / 4))))
+            )
+        grid = np.asarray(grid, dtype=float)
+        if grid.ndim != 1 or not len(grid) or not np.isfinite(grid).all():
+            raise ValueError(
+                "grid must be a nonempty one-dimensional array of finite energies in eV"
+            )
+        density = np.empty_like(grid)
+        # Beyond 40σ the Gaussian rounds to zero in float64. Skip exp for distant levels.
+        order = np.argsort(energies)
+        energies, mass = energies[order], mass[order]
+        step = min(32, max(1, 2_000_000 // len(mass)))
+        norm = sigma * np.sqrt(2 * np.pi)
+        for i in range(0, len(grid), step):
+            sl = slice(i, i + step)
+            segment = grid[sl]
+            lo = energies.searchsorted(segment.min() - 40 * sigma)
+            hi = energies.searchsorted(segment.max() + 40 * sigma, side="right")
+            gauss = np.exp(-0.5 * ((segment[:, None] - energies[lo:hi]) / sigma) ** 2)
+            density[sl] = np.einsum("ij,j->i", gauss, mass[lo:hi]) / norm
+        return grid, density
+
+    def get_dos(self, grid=None, *, spin=None, sigma=None, occupied=False):
+        """Return energy (eV) and DOS (states/eV) as 1D arrays. Default: all levels and
+        both spins.
+
+        Without grid, the energy grid extends 8σ below the lowest level and 8σ above
+        the highest. With occupied=True, weight each level by its occupation before
+        broadening so the integral gives the electron count.
+        """
+        return self._dos(None, spin, grid, sigma, occupied)
+
+    def get_pdos(
+        self,
+        indices=None,
+        *,
+        elements=None,
+        orbitals=None,
+        grid=None,
+        spin=None,
+        sigma=None,
+        occupied=False,
+    ):
+        """Return energy (eV) and PDOS (states/eV) as one-dimensional arrays.
+
+        Sum the PDOS of the selected orbital types ("s", "p", "d", "f") over atoms that
+        match both indices (zero-based atom indices) and elements (symbols). Omitted filters include all values.
+        """
+        _, groups = self._selection(indices, elements, orbitals)
+        return self._dos(groups, spin, grid, sigma, occupied)
+
+    def _d_moments(self, indices, elements, spin, window):
+        _, groups = self._selection(indices, elements, ["d"])
+        mass, levels = self._mass(groups, spin)
+        lo, hi = self.window if window is None else _window(window)
+        rel = levels - self._mu
+        keep = (lo <= rel) & (rel <= hi)
+        w, x = mass[keep], rel[keep]
+        if w.sum() <= 0:
+            raise ValueError(
+                "The total d-orbital projection weight in the specified energy window must be positive"
+            )
+        center = np.average(x, weights=w)
+        return center + (self._mu - self._origin), np.average(
+            (x - center) ** 2, weights=w
+        )
+
+    def get_d_band_center(self, indices=None, *, elements=None, spin=None, window=None):
+        """Return the d-band center (eV). The window is relative to the Fermi level μ.
+        By default, average the discrete levels of both spins in [−10, +5] eV using their
+        d-orbital projection weights. If both indices (zero-based atom indices) and elements
+        (symbols) are specified, use their intersection.
+        """
+        return float(self._d_moments(indices, elements, spin, window)[0])
+
+    def get_d_band_width(self, indices=None, *, elements=None, spin=None, window=None):
+        """Return the standard deviation of levels (eV) in the window, weighted by their
+        d-orbital projections.
+
+        Window bounds are relative to the Fermi level μ. Select atoms matching both
+        indices (zero-based atom indices) and elements (symbols).
+        """
+        var = self._d_moments(indices, elements, spin, window)[1]
+        if var < -1e-12:
+            raise ValueError("The d-projected variance is negative")
+        return float(np.sqrt(max(0, var)))
+
+    def get_d_band_filling(self, indices=None, *, elements=None, spin=None):
+        """Return the d-electron count per selected atom, using Fermi–Dirac occupations
+        of all retained levels.
+
+        Select atoms matching both indices (zero-based atom indices) and elements
+        (symbols).
+        """
+        ids, groups = self._selection(indices, elements, ["d"])
+        return float(self._mass(groups, spin, occupied=True)[0].sum() / len(ids))
+
+    def get_magnetic_moments(self, *, source="population", spin=None):
+        """Return atomic magnetic moments (μB) as an array of shape (A,).
+
+        The default source="population" gives the spin population difference n↑−n↓,
+        or +n↑ or −n↓ for a single spin. source="model" gives the predicted atomic
+        magnetic moments used for collinear spin splitting. These are zero for every
+        atom in a spin-degenerate model.
+        """
+        if source == "model" and spin is None:
+            return (
+                self._model_moments.copy()
+                if self.spin_resolved
+                else np.zeros(len(self._atoms))
+            )
+        if source != "population":
+            raise ValueError(
+                'source must be "population" or "model". '
+                'Omit spin when using source="model".'
+            )
+        pop = np.einsum(
+            "skgn,skn,k->sg", self._weights, self._occupation, self.kweights
+        )
+        pop = pop.reshape(len(pop), -1, 4).sum(-1)
+        if spin is not None:
+            return pop[self._spin(spin)] * (1 if spin in ("up", 0) else -1)
+        return pop[0] - pop[-1]
+
+    def get_band_gap(self):
+        """Return the band gap (eV) on the k-point mesh: the conduction band minimum minus
+        the valence band maximum.
+
+        Return zero if any level lies at the Fermi level μ or if the number of occupied
+        bands varies across k points.
+        """
+        rel = self._levels - self._mu
+        counts = (rel < 0).sum(axis=2)
+        if np.any(np.ptp(counts, axis=1)) or np.any(np.abs(rel) < 1e-10):
+            return 0.0
+        v, c = rel[rel < 0], rel[rel > 0]
+        if not len(v) or not len(c):
+            raise ValueError(
+                "The levels on the k-point mesh must include states both below and above the Fermi level"
+            )
+        return float(c.min() - v.max())
+
+    def get_band_structure(self, path=None, *, npoints=100):
+        """Compute bands along an ASE BandPath or path string, reusing eigenvalues at
+        previously sampled k points. BandStructure.energies has shape (2, Kpath, N)
+        and gives energies in eV relative to the chosen origin. The Fermi level μ
+        comes from the original k-point mesh.
+        """
+        if not isinstance(path, BandPath):
+            path = self._atoms.cell.bandpath(
+                path=path, npoints=npoints, pbc=self._atoms.pbc
+            )
+        # ASE zeros nonperiodic cell vectors and may rotate the standard cell.
+        expected = self._atoms.cell.uncomplete(self._atoms.pbc)
+        candidate = path.cell.uncomplete(self._atoms.pbc)
+        if not np.allclose(candidate @ candidate.T, expected @ expected.T, atol=1e-6):
+            raise ValueError("The BandPath cell differs from the structure's cell")
+        keys = list(map(tuple, path.kpts))
+        missing = list(dict.fromkeys(k for k in keys if k not in self._path_levels))
+        if missing:
+            levels, _ = self._bands(np.asarray(missing))
+            self._path_levels.update((k, levels[:, i]) for i, k in enumerate(missing))
+        energy = np.stack([self._path_levels[k] for k in keys], axis=1) - self._origin
+        if not self.spin_resolved:
+            energy = np.repeat(energy, 2, axis=0)
+        return BandStructure(path, energy, reference=self._mu - self._origin)
+
+    @property
+    def _energy_label(self):
+        return r"$E-E_\mathrm{F}$ (eV)" if self.reference == "fermi" else "Energy (eV)"
+
+    def plot_dos(
+        self, *, ax=None, grid=None, spin=None, sigma=None, occupied=False, **style
+    ):
+        """Plot DOS on the given Axes and return it. Axis units are eV and states/eV."""
+        ax = _axes(ax)
+        ax.plot(*self.get_dos(grid, spin=spin, sigma=sigma, occupied=occupied), **style)
+        ax.set(xlabel=self._energy_label, ylabel="DOS (states/eV)")
+        return ax
+
+    def plot_pdos(
+        self,
+        indices=None,
+        *,
+        elements=None,
+        orbitals=None,
+        ax=None,
+        grid=None,
+        spin=None,
+        sigma=None,
+        occupied=False,
+        **style,
+    ):
+        """Plot PDOS (states/eV) by element, or sum over the selected atoms if elements
+        is omitted.
+
+        Sum the PDOS of the selected orbital types ("s", "p", "d", "f") over atoms that
+        match both indices (zero-based atom indices) and elements (symbols).
+        """
+        ax = _axes(ax)
+        for element in [None] if elements is None else np.atleast_1d(elements):
+            line = self.get_pdos(
+                indices,
+                elements=element,
+                orbitals=orbitals,
+                grid=grid,
+                spin=spin,
+                sigma=sigma,
+                occupied=occupied,
+            )
+            ax.plot(*line, **({"label": element} | style))
+        ax.set(xlabel=self._energy_label, ylabel="PDOS (states/eV)")
+        if elements is not None:
+            ax.legend()
+        return ax
+
+    def plot_d_band_center(
+        self,
+        indices=None,
+        *,
+        elements=None,
+        spin=None,
+        window=None,
+        ax=None,
+        grid=None,
+        **style,
+    ):
+        """Plot the d-orbital PDOS and d-band center (eV) in the same color and return the Axes.
+
+        Compute the d-band center from levels in the specified energy window. Use atoms matching
+        both indices (zero-based atom indices) and elements (symbols).
+        """
+        center = self.get_d_band_center(
+            indices, elements=elements, spin=spin, window=window
+        )
+        ax = _axes(ax)
+        (line,) = ax.plot(
+            *self.get_pdos(
+                indices, elements=elements, orbitals=["d"], grid=grid, spin=spin
+            ),
+            **style,
+        )
+        ax.axvline(center, color=line.get_color(), ls="--")
+        ax.set(xlabel=self._energy_label, ylabel="d PDOS (states/eV)")
+        return ax
+
+    def plot_band_structure(self, path=None, *, npoints=100, ax=None, **style):
+        """Plot bands (eV) along an ASE path, optionally using an existing BandStructure."""
+        ax = _axes(ax)
+        bands = (
+            path
+            if isinstance(path, BandStructure)
+            else self.get_band_structure(path, npoints=npoints)
+        )
+        return bands.plot(ax=ax, ylabel=self._energy_label, **style)

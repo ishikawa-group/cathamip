@@ -1,0 +1,82 @@
+# CatHamIP
+
+CatHamIP (**Cat**alysis **Ham**iltonian **I**nteratomic **P**otential) is a machine-learning model that combines an interatomic potential and an electronic Hamiltonian for heterogeneous catalysis.
+
+From an atomic structure, CatHamIP predicts energy, forces, stress, and spin-polarized electronic Hamiltonians in a single calculation. The Hamiltonians can be used to calculate the density of states, d-band centers, band structures, and magnetic moments.
+
+## Installation
+
+CatHamIP requires Python 3.11 or later and PyTorch 2.5 or later. It runs on CPUs. For GPU calculations, install a CUDA build of PyTorch compatible with your driver.
+
+CatHamIP was tested with Python 3.12.13, PyTorch 2.15.0, and ASE 3.29.0 on macOS with an arm64 CPU.
+
+```sh
+pip install git+https://github.com/ishikawa-group/cathamip
+# From a local checkout
+pip install -e .
+# To plot the tutorial figures as well
+pip install -e ".[plot]"
+```
+
+## ASE
+
+```python
+from ase.build import bulk
+from cathamip import CatHamIPCalculator
+
+atoms = bulk("Fe", "bcc", a=2.87)
+calc = CatHamIPCalculator(device="cpu")  # Use "cuda" for a GPU
+atoms.calc = calc
+print(atoms.get_potential_energy(), atoms.get_forces(), atoms.get_stress())
+
+es = calc.get_electronic_structure(atoms, kpts=(8, 8, 8))
+energy, dos = es.get_dos()
+print(es.get_d_band_center(), es.get_magnetic_moments())
+```
+
+`kpts=(8, 8, 8)` specifies the dimensions of a Monkhorst–Pack mesh. If `kpts` is omitted, `kspacing` (default 0.22 Å⁻¹) sets the mesh density along periodic directions. To supply individual k points, pass their fractional coordinates, for example `kpts=[[0, 0, 0], [0.5, 0, 0]]`. Optionally pass their relative weights in `kweights`.
+
+The pip distribution includes weights only for the default fine-tuned model, `cathamip_pbe_v1_ft`. To use the pretrained model after installing from a checkout with `pip install -e .`, set `model="cathamip_pbe_v1_pretrained"`. For other installations, obtain `src/cathamip/resources/cathamip_pbe_v1_pretrained.pt` from the repository and pass its path to `model=`.
+
+The default is `mode="efsh"`. Choose `"efs"` to compute only energy, forces, and stress (EFS), or `"h"` to compute only the electronic structure.
+
+## TorchSim
+
+The TorchSim interface requires Python 3.12 or later and PyTorch 2.8 or later. Install it with `pip install -e ".[torchsim]"`. TorchSim 0.6.2 was tested with the configuration above.
+
+```python
+from ase.build import bulk
+from torch_sim.io import atoms_to_state
+from cathamip import CatHamIPTorchSim
+
+model = CatHamIPTorchSim(device="cpu")
+state = atoms_to_state(
+    [bulk("Fe", "bcc", a=2.87)], device=model.device, dtype=model.dtype
+)
+result = model(state)
+print(result["energy"], result["forces"], result["stress"])
+```
+
+## License
+
+CatHamIP is licensed under GPL-3.0-or-later. It uses routines from a version of OpenMX 4.0 based on openmx4.0_gpu v1.1.1 to compute the reference Hamiltonian H₀ and overlap matrix S in the pseudoatomic orbital (PAO) basis. [License](LICENSE) · [Code and atomic data sources](THIRD_PARTY_NOTICES.md)
+
+The model card describes both sets of weights and the distribution terms for the training data. [Model card](src/cathamip/resources/MODEL_CARD.md)
+
+## Citation
+
+If you use CatHamIP in your work, please cite:
+
+T. Wakamiya and A. Ishikawa, "CatHamIP: A Unified Machine Learning Interatomic Potential and Electronic Hamiltonian Model for Heterogeneous Catalysis," arXiv:2612.21401 (2026). [arXiv](https://arxiv.org/abs/2612.21401)
+
+```bibtex
+@misc{wakamiya2026cathamipunifiedmachinelearning,
+  title={CatHamIP: A Unified Machine Learning Interatomic Potential and Electronic Hamiltonian Model for Heterogeneous Catalysis},
+  author={Taishiro Wakamiya and Atsushi Ishikawa},
+  year={2026},
+  eprint={2612.21401},
+  archivePrefix={arXiv},
+  primaryClass={physics.comp-ph},
+  url={https://arxiv.org/abs/2612.21401},
+}
+```

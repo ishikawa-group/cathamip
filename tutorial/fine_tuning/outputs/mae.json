@@ -1,0 +1,146 @@
+{
+  "starting_model": "cathamip_pbe_v1_ft",
+  "seed": 42,
+  "steps": {
+    "train": [
+      16,
+      10,
+      15,
+      8,
+      13,
+      11,
+      7,
+      20,
+      4,
+      1,
+      17,
+      6,
+      12,
+      19,
+      3,
+      5
+    ],
+    "val": [
+      18,
+      2
+    ],
+    "test": [
+      14,
+      9
+    ]
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "train": 0.016536402369081164,
+      "val": 0.005770910880045581
+    },
+    {
+      "epoch": 2,
+      "train": 0.007694307736252691,
+      "val": 0.004372154003541186
+    },
+    {
+      "epoch": 3,
+      "train": 0.005273120219227756,
+      "val": 0.003321606717970768
+    },
+    {
+      "epoch": 4,
+      "train": 0.0038016643770157374,
+      "val": 0.0024522588004692067
+    },
+    {
+      "epoch": 5,
+      "train": 0.0028666131815255286,
+      "val": 0.0021335364386134495
+    }
+  ],
+  "selected_epoch": 5,
+  "mae": [
+    {
+      "split": "train",
+      "quantity": "energy",
+      "unit": "eV/atom",
+      "before": 0.05586086603036611,
+      "after": 0.0031539018589902823
+    },
+    {
+      "split": "train",
+      "quantity": "forces",
+      "unit": "eV/\u00c5",
+      "before": 0.09673914477024427,
+      "after": 0.02808475589704448
+    },
+    {
+      "split": "train",
+      "quantity": "stress",
+      "unit": "GPa",
+      "before": 0.012284757411974143,
+      "after": 0.0036394338802547936
+    },
+    {
+      "split": "train",
+      "quantity": "hamiltonian",
+      "unit": "eV",
+      "before": 0.04137386201763584,
+      "after": 0.015865894051861933
+    },
+    {
+      "split": "val",
+      "quantity": "energy",
+      "unit": "eV/atom",
+      "before": 0.049633862918840865,
+      "after": 0.0044423971635541015
+    },
+    {
+      "split": "val",
+      "quantity": "forces",
+      "unit": "eV/\u00c5",
+      "before": 0.058173568606514424,
+      "after": 0.023024002857650952
+    },
+    {
+      "split": "val",
+      "quantity": "stress",
+      "unit": "GPa",
+      "before": 0.00690953551237159,
+      "after": 0.003323425414488251
+    },
+    {
+      "split": "val",
+      "quantity": "hamiltonian",
+      "unit": "eV",
+      "before": 0.03257039533683162,
+      "after": 0.018140894612077126
+    },
+    {
+      "split": "test",
+      "quantity": "energy",
+      "unit": "eV/atom",
+      "before": 0.059938391749942976,
+      "after": 0.0024638820440761044
+    },
+    {
+      "split": "test",
+      "quantity": "forces",
+      "unit": "eV/\u00c5",
+      "before": 0.12085712699156954,
+      "after": 0.029238251973676244
+    },
+    {
+      "split": "test",
+      "quantity": "stress",
+      "unit": "GPa",
+      "before": 0.015750503630688528,
+      "after": 0.0034813038925680215
+    },
+    {
+      "split": "test",
+      "quantity": "hamiltonian",
+      "unit": "eV",
+      "before": 0.047865916821109106,
+      "after": 0.014816133359950297
+    }
+  ]
+}

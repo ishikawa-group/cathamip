@@ -1,0 +1,1039 @@
+{
+  "models": {
+    "cathamip_pbe_v1_ft": {
+      "file": "cathamip_pbe_v1_ft.pt",
+      "bytes": 43334819,
+      "sha256": "b6c20e3205d906ec0554b9c91a730e148b82f1665535bf29c4079d5b357f52a6",
+      "description": "OpenMX 4.0 PBE energies, forces, stresses and collinear spin-polarized ΔH."
+    },
+    "cathamip_pbe_v1_pretrained": {
+      "file": "cathamip_pbe_v1_pretrained.pt",
+      "bytes": 43158876,
+      "sha256": "c97daf3219f0ff1dbc97408a3bb2c6bb030ccac858d3e1cee8604d22b9809726",
+      "description": "MatPES PBE energies, forces and stresses, and spin-degenerate ΔH from Uni-HamGNN 2.1."
+    }
+  },
+  "atomic_data": {
+    "file": "DFT_DATA19.zip",
+    "bytes": 36946062,
+    "sha256": "fecb4ba1188deaf71b8f3f7f93c88c709676d88ffc216a65f90e10e330918965",
+    "elements": 77,
+    "pao": 77,
+    "vps": 77,
+    "source": "OpenMX Database (2019), PAO and PBE19 VPS",
+    "species_sha256": "2b368c5d49b4a822f36c84744cc22b30d32a90fe3f778b8805bfbd39a0b114d0",
+    "species": {
+      "H": {
+        "pao": "H6.0-s2p1",
+        "vps": "H_PBE19",
+        "valence": 1.0
+      },
+      "He": {
+        "pao": "He8.0-s2p1",
+        "vps": "He_PBE19",
+        "valence": 2.0
+      },
+      "Li": {
+        "pao": "Li8.0-s3p2",
+        "vps": "Li_PBE19",
+        "valence": 3.0
+      },
+      "Be": {
+        "pao": "Be7.0-s2p2",
+        "vps": "Be_PBE19",
+        "valence": 2.0
+      },
+      "B": {
+        "pao": "B7.0-s2p2d1",
+        "vps": "B_PBE19",
+        "valence": 3.0
+      },
+      "C": {
+        "pao": "C6.0-s2p2d1",
+        "vps": "C_PBE19",
+        "valence": 4.0
+      },
+      "N": {
+        "pao": "N6.0-s2p2d1",
+        "vps": "N_PBE19",
+        "valence": 5.0
+      },
+      "O": {
+        "pao": "O6.0-s2p2d1",
+        "vps": "O_PBE19",
+        "valence": 6.0
+      },
+      "F": {
+        "pao": "F6.0-s2p2d1",
+        "vps": "F_PBE19",
+        "valence": 7.0
+      },
+      "Ne": {
+        "pao": "Ne9.0-s2p2d1",
+        "vps": "Ne_PBE19",
+        "valence": 8.0
+      },
+      "Na": {
+        "pao": "Na9.0-s3p2d1",
+        "vps": "Na_PBE19",
+        "valence": 9.0
+      },
+      "Mg": {
+        "pao": "Mg9.0-s3p2d1",
+        "vps": "Mg_PBE19",
+        "valence": 8.0
+      },
+      "Al": {
+        "pao": "Al7.0-s2p2d1",
+        "vps": "Al_PBE19",
+        "valence": 3.0
+      },
+      "Si": {
+        "pao": "Si7.0-s2p2d1",
+        "vps": "Si_PBE19",
+        "valence": 4.0
+      },
+      "P": {
+        "pao": "P7.0-s2p2d1",
+        "vps": "P_PBE19",
+        "valence": 5.0
+      },
+      "S": {
+        "pao": "S7.0-s2p2d1",
+        "vps": "S_PBE19",
+        "valence": 6.0
+      },
+      "Cl": {
+        "pao": "Cl7.0-s2p2d1",
+        "vps": "Cl_PBE19",
+        "valence": 7.0
+      },
+      "Ar": {
+        "pao": "Ar9.0-s2p2d1",
+        "vps": "Ar_PBE19",
+        "valence": 8.0
+      },
+      "K": {
+        "pao": "K10.0-s3p2d1",
+        "vps": "K_PBE19",
+        "valence": 9.0
+      },
+      "Ca": {
+        "pao": "Ca9.0-s3p2d1",
+        "vps": "Ca_PBE19",
+        "valence": 10.0
+      },
+      "Sc": {
+        "pao": "Sc9.0-s3p2d1",
+        "vps": "Sc_PBE19",
+        "valence": 11.0
+      },
+      "Ti": {
+        "pao": "Ti7.0-s3p2d1",
+        "vps": "Ti_PBE19",
+        "valence": 12.0
+      },
+      "V": {
+        "pao": "V6.0-s3p2d1",
+        "vps": "V_PBE19",
+        "valence": 13.0
+      },
+      "Cr": {
+        "pao": "Cr6.0-s3p2d1",
+        "vps": "Cr_PBE19",
+        "valence": 14.0
+      },
+      "Mn": {
+        "pao": "Mn6.0-s3p2d1",
+        "vps": "Mn_PBE19",
+        "valence": 15.0
+      },
+      "Fe": {
+        "pao": "Fe5.5H-s3p2d1",
+        "vps": "Fe_PBE19H",
+        "valence": 16.0
+      },
+      "Co": {
+        "pao": "Co6.0H-s3p2d1",
+        "vps": "Co_PBE19H",
+        "valence": 17.0
+      },
+      "Ni": {
+        "pao": "Ni6.0H-s3p2d1",
+        "vps": "Ni_PBE19H",
+        "valence": 18.0
+      },
+      "Cu": {
+        "pao": "Cu6.0H-s3p2d1",
+        "vps": "Cu_PBE19H",
+        "valence": 19.0
+      },
+      "Zn": {
+        "pao": "Zn6.0H-s3p2d1",
+        "vps": "Zn_PBE19H",
+        "valence": 20.0
+      },
+      "Ga": {
+        "pao": "Ga7.0-s3p2d2",
+        "vps": "Ga_PBE19",
+        "valence": 13.0
+      },
+      "Ge": {
+        "pao": "Ge7.0-s3p2d2",
+        "vps": "Ge_PBE19",
+        "valence": 4.0
+      },
+      "As": {
+        "pao": "As7.0-s3p2d2",
+        "vps": "As_PBE19",
+        "valence": 15.0
+      },
+      "Se": {
+        "pao": "Se7.0-s3p2d2",
+        "vps": "Se_PBE19",
+        "valence": 6.0
+      },
+      "Br": {
+        "pao": "Br7.0-s3p2d2",
+        "vps": "Br_PBE19",
+        "valence": 7.0
+      },
+      "Kr": {
+        "pao": "Kr10.0-s3p2d2",
+        "vps": "Kr_PBE19",
+        "valence": 8.0
+      },
+      "Rb": {
+        "pao": "Rb11.0-s3p2d2",
+        "vps": "Rb_PBE19",
+        "valence": 9.0
+      },
+      "Sr": {
+        "pao": "Sr10.0-s3p2d2",
+        "vps": "Sr_PBE19",
+        "valence": 10.0
+      },
+      "Y": {
+        "pao": "Y10.0-s3p2d2",
+        "vps": "Y_PBE19",
+        "valence": 11.0
+      },
+      "Zr": {
+        "pao": "Zr7.0-s3p2d2",
+        "vps": "Zr_PBE19",
+        "valence": 12.0
+      },
+      "Nb": {
+        "pao": "Nb7.0-s3p2d2",
+        "vps": "Nb_PBE19",
+        "valence": 13.0
+      },
+      "Mo": {
+        "pao": "Mo7.0-s3p2d2",
+        "vps": "Mo_PBE19",
+        "valence": 14.0
+      },
+      "Tc": {
+        "pao": "Tc7.0-s3p2d2",
+        "vps": "Tc_PBE19",
+        "valence": 15.0
+      },
+      "Ru": {
+        "pao": "Ru7.0-s3p2d2",
+        "vps": "Ru_PBE19",
+        "valence": 14.0
+      },
+      "Rh": {
+        "pao": "Rh7.0-s3p2d2",
+        "vps": "Rh_PBE19",
+        "valence": 15.0
+      },
+      "Pd": {
+        "pao": "Pd7.0-s3p2d2",
+        "vps": "Pd_PBE19",
+        "valence": 16.0
+      },
+      "Ag": {
+        "pao": "Ag7.0-s3p2d2",
+        "vps": "Ag_PBE19",
+        "valence": 17.0
+      },
+      "Cd": {
+        "pao": "Cd7.0-s3p2d2",
+        "vps": "Cd_PBE19",
+        "valence": 12.0
+      },
+      "In": {
+        "pao": "In7.0-s3p2d2",
+        "vps": "In_PBE19",
+        "valence": 13.0
+      },
+      "Sn": {
+        "pao": "Sn7.0-s3p2d2",
+        "vps": "Sn_PBE19",
+        "valence": 14.0
+      },
+      "Sb": {
+        "pao": "Sb7.0-s3p2d2",
+        "vps": "Sb_PBE19",
+        "valence": 15.0
+      },
+      "Te": {
+        "pao": "Te7.0-s3p2d2f1",
+        "vps": "Te_PBE19",
+        "valence": 16.0
+      },
+      "I": {
+        "pao": "I7.0-s3p2d2f1",
+        "vps": "I_PBE19",
+        "valence": 7.0
+      },
+      "Xe": {
+        "pao": "Xe11.0-s3p2d2",
+        "vps": "Xe_PBE19",
+        "valence": 8.0
+      },
+      "Cs": {
+        "pao": "Cs12.0-s3p2d2",
+        "vps": "Cs_PBE19",
+        "valence": 9.0
+      },
+      "Ba": {
+        "pao": "Ba10.0-s3p2d2",
+        "vps": "Ba_PBE19",
+        "valence": 10.0
+      },
+      "La": {
+        "pao": "La8.0-s3p2d2f1",
+        "vps": "La_PBE19",
+        "valence": 11.0
+      },
+      "Ce": {
+        "pao": "Ce8.0-s3p2d2f1",
+        "vps": "Ce_PBE19",
+        "valence": 12.0
+      },
+      "Pr": {
+        "pao": "Pr8.0-s3p2d2f1",
+        "vps": "Pr_PBE19",
+        "valence": 13.0
+      },
+      "Nd": {
+        "pao": "Nd8.0-s3p2d2f1",
+        "vps": "Nd_PBE19",
+        "valence": 14.0
+      },
+      "Pm": {
+        "pao": "Pm8.0-s3p2d2f1",
+        "vps": "Pm_PBE19",
+        "valence": 15.0
+      },
+      "Sm": {
+        "pao": "Sm8.0-s3p2d2f1",
+        "vps": "Sm_PBE19",
+        "valence": 16.0
+      },
+      "Dy": {
+        "pao": "Dy8.0-s3p2d2f1",
+        "vps": "Dy_PBE19",
+        "valence": 20.0
+      },
+      "Ho": {
+        "pao": "Ho8.0-s3p2d2f1",
+        "vps": "Ho_PBE19",
+        "valence": 21.0
+      },
+      "Lu": {
+        "pao": "Lu8.0-s3p2d2f1",
+        "vps": "Lu_PBE19",
+        "valence": 11.0
+      },
+      "Hf": {
+        "pao": "Hf9.0-s3p2d2f1",
+        "vps": "Hf_PBE19",
+        "valence": 12.0
+      },
+      "Ta": {
+        "pao": "Ta7.0-s3p2d2f1",
+        "vps": "Ta_PBE19",
+        "valence": 13.0
+      },
+      "W": {
+        "pao": "W7.0-s3p2d2f1",
+        "vps": "W_PBE19",
+        "valence": 12.0
+      },
+      "Re": {
+        "pao": "Re7.0-s3p2d2f1",
+        "vps": "Re_PBE19",
+        "valence": 15.0
+      },
+      "Os": {
+        "pao": "Os7.0-s3p2d2f1",
+        "vps": "Os_PBE19",
+        "valence": 14.0
+      },
+      "Ir": {
+        "pao": "Ir7.0-s3p2d2f1",
+        "vps": "Ir_PBE19",
+        "valence": 15.0
+      },
+      "Pt": {
+        "pao": "Pt7.0-s3p2d2f1",
+        "vps": "Pt_PBE19",
+        "valence": 16.0
+      },
+      "Au": {
+        "pao": "Au7.0-s3p2d2f1",
+        "vps": "Au_PBE19",
+        "valence": 17.0
+      },
+      "Hg": {
+        "pao": "Hg8.0-s3p2d2f1",
+        "vps": "Hg_PBE19",
+        "valence": 18.0
+      },
+      "Tl": {
+        "pao": "Tl8.0-s3p2d2f1",
+        "vps": "Tl_PBE19",
+        "valence": 19.0
+      },
+      "Pb": {
+        "pao": "Pb8.0-s3p2d2f1",
+        "vps": "Pb_PBE19",
+        "valence": 14.0
+      },
+      "Bi": {
+        "pao": "Bi8.0-s3p2d2f1",
+        "vps": "Bi_PBE19",
+        "valence": 15.0
+      }
+    },
+    "members": {
+      "COPYING": {
+        "bytes": 35149,
+        "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+      },
+      "NOTICE.txt": {
+        "bytes": 377,
+        "sha256": "5440c0adce7482be1f0826137887b520e712d2355bfce09a38440cf3b56bc658"
+      },
+      "PAO/Ag7.0.pao": {
+        "bytes": 857509,
+        "sha256": "5c1682a9126425bd3bcef93a7a1e531908b305341271fdc1456f7626e98f17ec"
+      },
+      "PAO/Al7.0.pao": {
+        "bytes": 692933,
+        "sha256": "1ec14c2db55d1921a5b3bb6735324dd02bd374413af32ee208a96f31302244f3"
+      },
+      "PAO/Ar9.0.pao": {
+        "bytes": 688449,
+        "sha256": "a597270556e258daec93f6837d1178a2b1805985df92f8731d887e558ca8b750"
+      },
+      "PAO/As7.0.pao": {
+        "bytes": 689665,
+        "sha256": "5086cbd85771b1a58aa181cd1e4181b7e865c855ef84e0bc7e7fc1cee69eb4b8"
+      },
+      "PAO/Au7.0.pao": {
+        "bytes": 1697535,
+        "sha256": "6727ecc6568f185286c0b1286e9ec1b8fa8bccd9edb33b4b53c1c6a1de757cb9"
+      },
+      "PAO/B7.0.pao": {
+        "bytes": 692776,
+        "sha256": "be54b87052bf5e94f9878a92e2f66692af13168bdbd83f3d4afd1bf1a9c19db7"
+      },
+      "PAO/Ba10.0.pao": {
+        "bytes": 690566,
+        "sha256": "a020e4a34fd3e57cf7f1c73e66f65380b220d90c13021978ac9bc2b9fa533fc2"
+      },
+      "PAO/Be7.0.pao": {
+        "bytes": 691238,
+        "sha256": "cc21221a41d5074f8ae36f0d016813bb5d52190df2d864592f505946f55ed343"
+      },
+      "PAO/Bi8.0.pao": {
+        "bytes": 1689100,
+        "sha256": "ea3c91b9786515a45e91f1283890bbc7285e4558a128c11129f86d3e6f98754e"
+      },
+      "PAO/Br7.0.pao": {
+        "bytes": 856600,
+        "sha256": "566270606b224535d9e3e74f84ed32f3f9db0e85e5294e18a67c36f0c380c08c"
+      },
+      "PAO/C6.0.pao": {
+        "bytes": 693570,
+        "sha256": "1442a834dbc2b9b55e8f11a20734c7b77765fa4e05ca3e1b1f004da46bfaaef4"
+      },
+      "PAO/Ca9.0.pao": {
+        "bytes": 695466,
+        "sha256": "c6eb13fa399a20a731c80a7fbeca45537bc56b74d215de44c017933710782831"
+      },
+      "PAO/Cd7.0.pao": {
+        "bytes": 688835,
+        "sha256": "ad6d60668333405f9cdfe2490440d89f601e05965763a5c0c983cdfe13b04cf9"
+      },
+      "PAO/Ce8.0.pao": {
+        "bytes": 1690591,
+        "sha256": "639dc2869b3dc2681ce789a0f6c68b487cd7ee4d4bf4af302805f7de3343e251"
+      },
+      "PAO/Cl7.0.pao": {
+        "bytes": 857198,
+        "sha256": "45d0ae94653dbe6b4fd8d4429b871d05aa862f622393dd3c1ec7d393395f68f0"
+      },
+      "PAO/Co6.0H.pao": {
+        "bytes": 691045,
+        "sha256": "053bf5713f0b610dddc38edb43dd6e7fb19c08f62eb91005993427599427b582"
+      },
+      "PAO/Cr6.0.pao": {
+        "bytes": 696302,
+        "sha256": "c9a34cdd05f8342b48364e65e86abb2bf5a22f5ef68efb6a42a71db2b6f052b3"
+      },
+      "PAO/Cs12.0.pao": {
+        "bytes": 690548,
+        "sha256": "fc5baefc4a7799cd70bb6284a8c732325a9c42141fa841cd3a02a85013db0800"
+      },
+      "PAO/Cu6.0H.pao": {
+        "bytes": 851289,
+        "sha256": "049b061193f6913417a9a867a19cc74ee1b8bee601d728cbdbb14570656fc54c"
+      },
+      "PAO/Dy8.0.pao": {
+        "bytes": 1695832,
+        "sha256": "1586a8f1f41da1b17b2c7919efdb9cc11fcbd34017d8e05640fb1e282aedafb4"
+      },
+      "PAO/F6.0.pao": {
+        "bytes": 692934,
+        "sha256": "327ee57d00022209d99ffc9316cabbc85a93da366be48e43b37848beefbef836"
+      },
+      "PAO/Fe5.5H.pao": {
+        "bytes": 694866,
+        "sha256": "103d6b288de9f49b334281c87bb4477d73d59002f38c7e93e3935438524da30b"
+      },
+      "PAO/Ga7.0.pao": {
+        "bytes": 854985,
+        "sha256": "56c7dd5801872438caec84801813a18c91ebc66f3d66beb2872d32d2252a78ea"
+      },
+      "PAO/Ge7.0.pao": {
+        "bytes": 848852,
+        "sha256": "d67f433594e45e6e0e690c3551baa44bdeb15a8a8177b349579ab631b84404b0"
+      },
+      "PAO/H6.0.pao": {
+        "bytes": 694276,
+        "sha256": "53ad2af2e281eef9320500b17176e612e607b01d7aca23cae644fa03965a1639"
+      },
+      "PAO/He8.0.pao": {
+        "bytes": 688226,
+        "sha256": "dfbe1ffc2bda7365acbed4d1fa82966b5cafd639e40491a11f54dda3594142b2"
+      },
+      "PAO/Hf9.0.pao": {
+        "bytes": 1369244,
+        "sha256": "d6048f60f165916038ea2b47231f8f77b5bcb5fb586c8d965b9543ca03482f6c"
+      },
+      "PAO/Hg8.0.pao": {
+        "bytes": 1695157,
+        "sha256": "bfcf4e8bd81e5a64260970e6a06321b5e91656a487380e7911551a8f50762a57"
+      },
+      "PAO/Ho8.0.pao": {
+        "bytes": 1690552,
+        "sha256": "44c3bbf9dd8e00de4c5400f2f1c94a8cb8b8f4e12dde7fafe60566a248ed2133"
+      },
+      "PAO/I7.0.pao": {
+        "bytes": 688128,
+        "sha256": "acddd13b24a3607f0400a5a489b88209b8237449662a624262198e2c877c0920"
+      },
+      "PAO/In7.0.pao": {
+        "bytes": 689672,
+        "sha256": "ffc0f6affc8efe7173ecf450d2196b1fdc7974e4c4b77ac38bc37affb81c5a25"
+      },
+      "PAO/Ir7.0.pao": {
+        "bytes": 695096,
+        "sha256": "712ae8a33a10f75c1674bdb223bb91e0927db0db61df3bffd9cd04045242986c"
+      },
+      "PAO/K10.0.pao": {
+        "bytes": 689453,
+        "sha256": "fe1e72892a91225ba1ef93346aa4a1f9808bf8f4dafcfde9109df9a818ef6b64"
+      },
+      "PAO/Kr10.0.pao": {
+        "bytes": 688713,
+        "sha256": "242dbd4cf98acb4ff3cc19d8e98aba9283f9d5c62fe608defdd007f7b333c06a"
+      },
+      "PAO/La8.0.pao": {
+        "bytes": 1690592,
+        "sha256": "b0ab9dcce83757333bba289183f83a7f77b42ff499ef7ab39b8b6f0cd6ec7e84"
+      },
+      "PAO/Li8.0.pao": {
+        "bytes": 693759,
+        "sha256": "a1b9680c651f2872a545a0da4891ec424df5d5682305c534b310c35ab236911c"
+      },
+      "PAO/Lu8.0.pao": {
+        "bytes": 1690681,
+        "sha256": "fc65ed709c8e045a2b472229453e0470b7a91e14f71d1b59eadd7c174f743aac"
+      },
+      "PAO/Mg9.0.pao": {
+        "bytes": 692904,
+        "sha256": "236ab7f28060947fd1db3e967306f4527b33a54af569e34a39dc4c504b12c6c7"
+      },
+      "PAO/Mn6.0.pao": {
+        "bytes": 692716,
+        "sha256": "6f703434c7520d67cd9145de2e40ed98382f4fabfe462c580297998df8907d31"
+      },
+      "PAO/Mo7.0.pao": {
+        "bytes": 691232,
+        "sha256": "ad4477cd0f71d0d5fcf269a4466a38369f0ba6cffd09f7fa846441fe883c8970"
+      },
+      "PAO/N6.0.pao": {
+        "bytes": 692745,
+        "sha256": "063efc7ac0674c36e2ccb2c2ba0bc3aa953c94f39046b0c2acc4cf514c048ff7"
+      },
+      "PAO/Na9.0.pao": {
+        "bytes": 693642,
+        "sha256": "0adc3fc93b6f8246f30b454a372c9b82caf5ccc1453788ffe4dda91bc58b4e0b"
+      },
+      "PAO/Nb7.0.pao": {
+        "bytes": 699625,
+        "sha256": "4527c70b6ee1db27fa7b17982c3541f6fa3b29919b0a123ae824d0701d85cfb6"
+      },
+      "PAO/Nd8.0.pao": {
+        "bytes": 1690558,
+        "sha256": "bb3b40657cc80141462073b2fc079a2029a7b494600b10b7f986c79da910f4c0"
+      },
+      "PAO/Ne9.0.pao": {
+        "bytes": 684015,
+        "sha256": "af6bb1e2c517855c852b162bbdb7a770e6b2fdcbec71df1448f1b70afa24a129"
+      },
+      "PAO/Ni6.0H.pao": {
+        "bytes": 695424,
+        "sha256": "9cb346ea90ec72faf07270b4e8e6a719b8e64dfe75a770affdd3c3fd56a0cae1"
+      },
+      "PAO/O6.0.pao": {
+        "bytes": 696777,
+        "sha256": "ed4df18367ad3e4229a6028583d3a2ecd103076a634db86fd5e82f7075eb1cf1"
+      },
+      "PAO/Os7.0.pao": {
+        "bytes": 694318,
+        "sha256": "91c29d9ca83119360fe9cb91a9f19a4a2fe42f2045cfecdfef465e3409d0c7d7"
+      },
+      "PAO/P7.0.pao": {
+        "bytes": 694590,
+        "sha256": "9ae4ec8e1cddf035464c2b9cb7d0fccbffb40f118114b225e3106ac5cc8f1314"
+      },
+      "PAO/Pb8.0.pao": {
+        "bytes": 1696764,
+        "sha256": "74fbed01b82f5a4a4e0c50e3cc9a64bc6737a1c5220835cdf6c8583b22ec231c"
+      },
+      "PAO/Pd7.0.pao": {
+        "bytes": 690445,
+        "sha256": "9602d382bf4b8c5daec415a3cdd9d8c91c7fbe6017aa6c3b80dc9720ef70b54f"
+      },
+      "PAO/Pm8.0.pao": {
+        "bytes": 1690558,
+        "sha256": "23b42e3891648e66d7b6f646474be676237a30c66379d237df8df6aae656f64d"
+      },
+      "PAO/Pr8.0.pao": {
+        "bytes": 1686110,
+        "sha256": "bcb64ed8700ee4f6c209e04472bb3d7407b7be48c8ae0e220d35525a0473600d"
+      },
+      "PAO/Pt7.0.pao": {
+        "bytes": 860857,
+        "sha256": "6b538646defba7371d1a8ce6e2b60f5d962642fc1c8dfc2442ab69b48fb0c896"
+      },
+      "PAO/Rb11.0.pao": {
+        "bytes": 684383,
+        "sha256": "31570800849d382882f027e5193b0a65a7fe46017bff715783d4c70448a1d5d8"
+      },
+      "PAO/Re7.0.pao": {
+        "bytes": 691387,
+        "sha256": "7a966c03913d6617c40bc918057ec019603182058c96d30defc86d23c0beb427"
+      },
+      "PAO/Rh7.0.pao": {
+        "bytes": 690450,
+        "sha256": "bdff6061a5fd2384b0ebfc75c21678da15e59e509b0059809c23cfda985b5aae"
+      },
+      "PAO/Ru7.0.pao": {
+        "bytes": 690455,
+        "sha256": "bcf494df98435f3d85895596dcadf1ee571ddd8e0807c790acf80bcb6c8cf155"
+      },
+      "PAO/S7.0.pao": {
+        "bytes": 692940,
+        "sha256": "494033a0631b2e072fea8a9df165ab1e01f352f7418853f81a3a3af26164b5eb"
+      },
+      "PAO/Sb7.0.pao": {
+        "bytes": 692432,
+        "sha256": "e817521615da01a7236c3aa9ac5881338108f8766b4043735d68a3433dfec685"
+      },
+      "PAO/Sc9.0.pao": {
+        "bytes": 696307,
+        "sha256": "2476f898e3496f553e74e81fc2a059c5701776bcf741b10c0a528984ab116a34"
+      },
+      "PAO/Se7.0.pao": {
+        "bytes": 852162,
+        "sha256": "f4920b5edd517e4c803fe1ed9c47d1c07dcf1f82410bdd675a036791eada9193"
+      },
+      "PAO/Si7.0.pao": {
+        "bytes": 693068,
+        "sha256": "24c45d323ad0e4f652776791c0dd9a4c1357d7e63b91333503634401352f843f"
+      },
+      "PAO/Sm8.0.pao": {
+        "bytes": 1695971,
+        "sha256": "3b11554d7408ee731dd4874192fc5e267fbf912cd0b47e63251fd1c3ad97a21f"
+      },
+      "PAO/Sn7.0.pao": {
+        "bytes": 693312,
+        "sha256": "4156f69eeb442e56896e05c9e4b2ae5e44abc787685318c8778babe4a9081b42"
+      },
+      "PAO/Sr10.0.pao": {
+        "bytes": 694863,
+        "sha256": "b9cfc10b045c50a83835f178c843e5a20e9e49ee2b018fc7a69077e9ae3d3563"
+      },
+      "PAO/Ta7.0.pao": {
+        "bytes": 1368420,
+        "sha256": "e0fcc37879ffd013f5123752dbd7bfed2f205eec4cd23c1f5819d0cc4774c3a5"
+      },
+      "PAO/Tc7.0.pao": {
+        "bytes": 691200,
+        "sha256": "83d0b856d06c72636be373b1f99e2a774db0a7b73e9c736b2978126d9a374d11"
+      },
+      "PAO/Te7.0.pao": {
+        "bytes": 689776,
+        "sha256": "5fb794a4cf91c3550b6f65d50133c09454ce39a2b66fb7e5b61ee499e0da1a9d"
+      },
+      "PAO/Ti7.0.pao": {
+        "bytes": 698716,
+        "sha256": "5ed62c2e31bc8409dd6fdce207698bd90fa492abf719bb415e4ca0b39c23feca"
+      },
+      "PAO/Tl8.0.pao": {
+        "bytes": 1696703,
+        "sha256": "8d4b92594fddaac79b06c777136ded88a186d4aeb77cb7a838a3ccfc0f34330c"
+      },
+      "PAO/V6.0.pao": {
+        "bytes": 696294,
+        "sha256": "5e12ba24dfacdf698a4ca93071c370ac3580189ad40727728f4f824c8b171f4a"
+      },
+      "PAO/W7.0.pao": {
+        "bytes": 1367597,
+        "sha256": "0868b004f5ec03116a37b6602c8df90acbd6ea3dad8f30c606ecb9d6e9df3882"
+      },
+      "PAO/Xe11.0.pao": {
+        "bytes": 684404,
+        "sha256": "6ec3612b8950e091c152c2570beb3fd06ca31903df48a940e381cc4b5be8d5ac"
+      },
+      "PAO/Y10.0.pao": {
+        "bytes": 695668,
+        "sha256": "db4904580bfb4acaaad8e35a59b8748a39ebcd5e058126b3fff6a052d6e407fd"
+      },
+      "PAO/Zn6.0H.pao": {
+        "bytes": 695619,
+        "sha256": "d5d8f70c1b7f36eae4bf9a7d77c98bb054b9152515e2655231a9f0a09ba8e12e"
+      },
+      "PAO/Zr7.0.pao": {
+        "bytes": 696435,
+        "sha256": "091bde9d6f0ad151991da731b36d3d41736bf6840ec6f4c9c88d3ed36116eb7f"
+      },
+      "VPS/Ag_PBE19.vps": {
+        "bytes": 292319,
+        "sha256": "dbfcc71cd073eb8905e4e68af17aba407e8c9920a022da5b1a9dc693a03bdbd7"
+      },
+      "VPS/Al_PBE19.vps": {
+        "bytes": 288793,
+        "sha256": "ce8b9706cece01f7f35577ab982a861522afbbe35e83027a442e7f0d4895c690"
+      },
+      "VPS/Ar_PBE19.vps": {
+        "bytes": 268147,
+        "sha256": "232a85f06696f445298f3cf1b0ed9ffdb323d178178631460895084d6d9a36f8"
+      },
+      "VPS/As_PBE19.vps": {
+        "bytes": 272260,
+        "sha256": "82a13ff8563f308440e63ccd551012c7a06eedab6cef6522a20997c9755dd541"
+      },
+      "VPS/Au_PBE19.vps": {
+        "bytes": 665308,
+        "sha256": "65240de0a2580456e8742034bd42aea9ffcf95fa4a87bc7f0445b38bc8d4592b"
+      },
+      "VPS/B_PBE19.vps": {
+        "bytes": 335933,
+        "sha256": "ceda8e581a2bc1d9eae39d7c7af8a23bb2d40009a14e4a8b0c0c8924e1900fde"
+      },
+      "VPS/Ba_PBE19.vps": {
+        "bytes": 333085,
+        "sha256": "8b22a5eb5c65b5c3f5e3bee16d00243cd9269e3b5a546ee6239358ada74b4a69"
+      },
+      "VPS/Be_PBE19.vps": {
+        "bytes": 246420,
+        "sha256": "5d29bd89ca4fbbe0b44376a3d4f3693395c2eb81dd12552a4cdfde10d2d0348c"
+      },
+      "VPS/Bi_PBE19.vps": {
+        "bytes": 662867,
+        "sha256": "93865ed2b0b7dd41ac9a03885ca94aadae0bf76db7c44110a9ae6d1f566bdcf0"
+      },
+      "VPS/Br_PBE19.vps": {
+        "bytes": 311255,
+        "sha256": "a59d76995c2d07b64cbb953b0236e6230bd4fce6279e908eef087586413e9aca"
+      },
+      "VPS/C_PBE19.vps": {
+        "bytes": 333898,
+        "sha256": "4b9c78eb72be25ca46366b8fd39c74ae7172d7db9e77b29782a42f71901b38a7"
+      },
+      "VPS/Ca_PBE19.vps": {
+        "bytes": 334447,
+        "sha256": "c5c845059a6dbf313a5746bd51554c5a532214e91513e3b900a8c971e32be361"
+      },
+      "VPS/Cd_PBE19.vps": {
+        "bytes": 290011,
+        "sha256": "7c39d5fae810d9cbd35d46f4973d5f19c3a8ba518bfb8fb37a876e8d53d55ccf"
+      },
+      "VPS/Ce_PBE19.vps": {
+        "bytes": 658426,
+        "sha256": "47a844bb3032d2a05d7f8ac5e0dfb1e1b8358556a415b4544883d76096950d6a"
+      },
+      "VPS/Cl_PBE19.vps": {
+        "bytes": 332073,
+        "sha256": "64bbfaec732bfeed466d1103eed25d5b20f65098227dc1b64c0410095a5f2be4"
+      },
+      "VPS/Co_PBE19H.vps": {
+        "bytes": 290123,
+        "sha256": "658e038cb1bb376161f8c47891c7371fa9ff5ff251686bb476159a84c0d4d29a"
+      },
+      "VPS/Cr_PBE19.vps": {
+        "bytes": 289976,
+        "sha256": "3e3636a2a2bee4bc498e1d74a7ebb6def0dc2e28184097aa25114daf275b7cf1"
+      },
+      "VPS/Cs_PBE19.vps": {
+        "bytes": 311827,
+        "sha256": "652527804be729c0ff160fe8354b10eb75810946b9bc48538a8fe0e204875822"
+      },
+      "VPS/Cu_PBE19H.vps": {
+        "bytes": 268332,
+        "sha256": "b11db6d021e27150b6296e739881d102fb772603e3304a69a3b7841382c54b05"
+      },
+      "VPS/Dy_PBE19.vps": {
+        "bytes": 572191,
+        "sha256": "aea1c7ddf48790dbf2fb867f4e2fc06d9b89771df67f2929194fef7e8ea54fdd"
+      },
+      "VPS/F_PBE19.vps": {
+        "bytes": 225504,
+        "sha256": "a9edc9af36cd0dda158f04ca31613037dae09d4d18a1175dcb2069d67be68773"
+      },
+      "VPS/Fe_PBE19H.vps": {
+        "bytes": 338301,
+        "sha256": "da6e95d6258557348ea5b242869f22f383033d8014fba701bccec8e16426e358"
+      },
+      "VPS/Ga_PBE19.vps": {
+        "bytes": 312095,
+        "sha256": "52825d621c3c4d8ea9ecd773630decc85acfa5b1849cb3b3c2a032d3867a3aec"
+      },
+      "VPS/Ge_PBE19.vps": {
+        "bytes": 290600,
+        "sha256": "6c228386f3010a309bb6769f01676acade11a163ae18ccc43b47cc553fc10d5a"
+      },
+      "VPS/H_PBE19.vps": {
+        "bytes": 168016,
+        "sha256": "cdb7685cc3f34bd2bf81f809594bb4371728476d1a624dca291c4b9ff361c6fa"
+      },
+      "VPS/He_PBE19.vps": {
+        "bytes": 256194,
+        "sha256": "cc60857059f98b9ebb5ef9a24abba37d9b1589c73724ab563ca4e2c33810d760"
+      },
+      "VPS/Hf_PBE19.vps": {
+        "bytes": 445600,
+        "sha256": "6f6973bd0c5aa21f3abe9303b24bb0324ff5f89be8eaf2f8fd532aa67958fa26"
+      },
+      "VPS/Hg_PBE19.vps": {
+        "bytes": 664114,
+        "sha256": "39b4347f4c80e6e8421e50942fe7e20e0919a204acc44884dab37c5c6ed14128"
+      },
+      "VPS/Ho_PBE19.vps": {
+        "bytes": 572154,
+        "sha256": "c4ada3f8a509f661dd914d4a437efb14de1385107608356cacb1d5292fa43c2c"
+      },
+      "VPS/I_PBE19.vps": {
+        "bytes": 375400,
+        "sha256": "081f36c69f6134a9dcd459e195449979269023af647386cc0848f4691c25ef59"
+      },
+      "VPS/In_PBE19.vps": {
+        "bytes": 246883,
+        "sha256": "729d84188b063f40c381735e44d2cec9b759c21c69d6473123b322d865fb5830"
+      },
+      "VPS/Ir_PBE19.vps": {
+        "bytes": 291407,
+        "sha256": "c5b1cf9fd7332f07ac00d5c854653de1d55c7f22baf3b4d9112384981f90e618"
+      },
+      "VPS/K_PBE19.vps": {
+        "bytes": 247313,
+        "sha256": "bf988368cd6e699bb9b0626ab91ab7d7e655f44ec9d0f750c51373cae86eb499"
+      },
+      "VPS/Kr_PBE19.vps": {
+        "bytes": 245833,
+        "sha256": "290954bd90ff414ec50907783927e246672055347de549babb18751d921dfb9d"
+      },
+      "VPS/La_PBE19.vps": {
+        "bytes": 661253,
+        "sha256": "4126ce6b9af0b8eb3ae03751abde65ae83d869286009841d802e5a3b55a6907f"
+      },
+      "VPS/Li_PBE19.vps": {
+        "bytes": 147914,
+        "sha256": "bc1a030a09036ba8d7837b1091ad4e6a93d7248d533d7ce188bb1cec8060cfbb"
+      },
+      "VPS/Lu_PBE19.vps": {
+        "bytes": 580822,
+        "sha256": "958dec44efaf63199ad0a269f732dc5203bf0bd536341beeb1cc333d12c779d6"
+      },
+      "VPS/Mg_PBE19.vps": {
+        "bytes": 225397,
+        "sha256": "2068bea298990d02dc3b2303d8017cea716856968c68d98d6c64dceeb74b2801"
+      },
+      "VPS/Mn_PBE19.vps": {
+        "bytes": 334060,
+        "sha256": "5a06a9c926b9b586375647ab08509147339529cb2685ffe364ee1babf3e32867"
+      },
+      "VPS/Mo_PBE19.vps": {
+        "bytes": 290994,
+        "sha256": "b376b115ba4999903672295c1eca053aee0482eaa31f54b49a3fbc2219c406c8"
+      },
+      "VPS/N_PBE19.vps": {
+        "bytes": 288722,
+        "sha256": "904c1c6e59a86448830178681a39cd3c4d14fb2daf9be8f4742673ddfc8e3466"
+      },
+      "VPS/Na_PBE19.vps": {
+        "bytes": 246440,
+        "sha256": "ed349507d62c3556fd53a9a3f784139ed1271aac215a75c6a7e4ab10cca2c772"
+      },
+      "VPS/Nb_PBE19.vps": {
+        "bytes": 246667,
+        "sha256": "c05e8271855cc0ec81c9a2f1bffad04e5351a727d780a566e37afe05bc16a34b"
+      },
+      "VPS/Nd_PBE19.vps": {
+        "bytes": 657579,
+        "sha256": "c54b8961e36d4ed7eb5f5f99e8b71b40b7ccfea7e9e0bb0648f704af2273e3fc"
+      },
+      "VPS/Ne_PBE19.vps": {
+        "bytes": 245253,
+        "sha256": "d3d2054c18581f56112113f24a83d77315c76cfcc03fc0061e558f9dcda77b8e"
+      },
+      "VPS/Ni_PBE19H.vps": {
+        "bytes": 288662,
+        "sha256": "eae88b9b1d9c7279a20203fdafa97da38686b0cbfffea5241a69333d07bcc0b2"
+      },
+      "VPS/O_PBE19.vps": {
+        "bytes": 223807,
+        "sha256": "afb469c2da38c80854b1bdf7df1f6da6dc8d7c874a75f0bf7c294a96046410fc"
+      },
+      "VPS/Os_PBE19.vps": {
+        "bytes": 332810,
+        "sha256": "03be5c14c190724af180a7cc61fc0ce492a82f06dae63634e0e0f90026674751"
+      },
+      "VPS/P_PBE19.vps": {
+        "bytes": 244806,
+        "sha256": "91a543cf3f29b743133c80ff6442851a9be8adfb215fd571d56a169cf2f740b6"
+      },
+      "VPS/Pb_PBE19.vps": {
+        "bytes": 662003,
+        "sha256": "d918bc297adbfe421daeace13aabeb1f158f78124a348a93ed429ca36f8c1276"
+      },
+      "VPS/Pd_PBE19.vps": {
+        "bytes": 291900,
+        "sha256": "71d075354f6a1e18d40257a900535f9707f4602777ac89bed296922e526fe636"
+      },
+      "VPS/Pm_PBE19.vps": {
+        "bytes": 661702,
+        "sha256": "0682585b3bfe56c7ba7e53ffc23ad5e6e97fe3fcccfa81e16a6379fb4e463125"
+      },
+      "VPS/Pr_PBE19.vps": {
+        "bytes": 657513,
+        "sha256": "57d6b834e7a77aaea92af961e7e6f6864d0f83f4c9ba4d710066d087d924c2f6"
+      },
+      "VPS/Pt_PBE19.vps": {
+        "bytes": 225413,
+        "sha256": "f1fa6e677a2f6f101ade6d728b31486d4720b5aca94fac49b3bf47b24f679ff4"
+      },
+      "VPS/Rb_PBE19.vps": {
+        "bytes": 356376,
+        "sha256": "04c460ede21c8bbe088c2a3a945ca1dea9ab00abbfd93ceaea724e30927acbae"
+      },
+      "VPS/Re_PBE19.vps": {
+        "bytes": 227288,
+        "sha256": "2fd55c01543090d14174f0d7f5b21bf6e5e78acefe0743507439d59de4b04af0"
+      },
+      "VPS/Rh_PBE19.vps": {
+        "bytes": 291934,
+        "sha256": "dcb610acb349388d4c3e03182358d17ef949843dd57e412b475a711357ac6a70"
+      },
+      "VPS/Ru_PBE19.vps": {
+        "bytes": 291975,
+        "sha256": "263457c3017194ae8e6b4d21fe566ca9468f3d0f8d3b0226957cddd99390c5da"
+      },
+      "VPS/S_PBE19.vps": {
+        "bytes": 245957,
+        "sha256": "07a7a505d6a273e52cdcd59ce47cf4f4cdbb1fe29f27ab92fa983120d259df36"
+      },
+      "VPS/Sb_PBE19.vps": {
+        "bytes": 289814,
+        "sha256": "9b69b2b64c3e800f64104801fc253c5fc0060f464f38759ad15b33521b85f26a"
+      },
+      "VPS/Sc_PBE19.vps": {
+        "bytes": 291360,
+        "sha256": "0e529a255e01fac092bc6125bd40665e446bec99319ba16c6e4c8592f99ccb68"
+      },
+      "VPS/Se_PBE19.vps": {
+        "bytes": 310800,
+        "sha256": "594f5442860fabf86e0379ea823b6bfeea88cbb3b420a3170e046efd2f15cb48"
+      },
+      "VPS/Si_PBE19.vps": {
+        "bytes": 205463,
+        "sha256": "9a274b3f50cd247d53e735b8ad1669d491286934b61c295bcd6e8b6ba555d80a"
+      },
+      "VPS/Sm_PBE19.vps": {
+        "bytes": 572327,
+        "sha256": "b31af76ce6783a9925a7d63be8ebfb16936e4f5c0746cc81ea21f138282e90dd"
+      },
+      "VPS/Sn_PBE19.vps": {
+        "bytes": 334660,
+        "sha256": "ba6d6eab3db9b4ac158c0e1c14e5112e27d12b5ea79be26b3186fe9ccd539c2e"
+      },
+      "VPS/Sr_PBE19.vps": {
+        "bytes": 335159,
+        "sha256": "c68d7d67d0cd176d95a900de1b149d35eda50f4976c723861a93ac837beadbf5"
+      },
+      "VPS/Ta_PBE19.vps": {
+        "bytes": 446176,
+        "sha256": "d53ab4c0ed3df3b3f7d7bed44c0c0a507aab5adb3f60ae3264e492eb0b4a4da7"
+      },
+      "VPS/Tc_PBE19.vps": {
+        "bytes": 247969,
+        "sha256": "f8f59c69173fd0c49d88a3235e5ec4f089e7646dee1faeadfb53a8efd1fa7628"
+      },
+      "VPS/Te_PBE19.vps": {
+        "bytes": 268565,
+        "sha256": "cd30d994d27eafe8328891489d34bae027ad5fa9f73c26d9f69d3b445e05d9c7"
+      },
+      "VPS/Ti_PBE19.vps": {
+        "bytes": 268827,
+        "sha256": "12a68ec05dbae219e99178514311f2bce6fcff6e42eb9b38b1ce6cd2e2b5c570"
+      },
+      "VPS/Tl_PBE19.vps": {
+        "bytes": 662537,
+        "sha256": "d06642ad82a346e5cfc5e902d00697ea4288c1a0761c000d56a87a189484caf3"
+      },
+      "VPS/V_PBE19.vps": {
+        "bytes": 291327,
+        "sha256": "6b4b5cf6d2858a9d02c7aa692aeeafc82b8f375ef16c869cf13ea3feb84b45f8"
+      },
+      "VPS/W_PBE19.vps": {
+        "bytes": 486340,
+        "sha256": "9baa14856929efb1187962fdc332993f1ab846b802cb0729e1407e9f73fe0959"
+      },
+      "VPS/Xe_PBE19.vps": {
+        "bytes": 440895,
+        "sha256": "2fa70d5ed368a75a1ec7eeffb5e8b31d480b680926a46acf6ed1f03fd98ea33d"
+      },
+      "VPS/Y_PBE19.vps": {
+        "bytes": 357383,
+        "sha256": "3d7a1bf5376dabac7eebc8d13314e37f19203d2093789b180811f7ce585df3d0"
+      },
+      "VPS/Zn_PBE19H.vps": {
+        "bytes": 316787,
+        "sha256": "0182d824a0f77ec242f66e6b563b5ec97105202cbde5128e3ccab15e0c0b04e0"
+      },
+      "VPS/Zr_PBE19.vps": {
+        "bytes": 311567,
+        "sha256": "fa1bd0f8c7e304519b6cd4244f20fe1590018013862f627396bccfb2fd5413ba"
+      }
+    }
+  }
+}
