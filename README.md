@@ -1,5 +1,8 @@
 # CatHamIP
 
+[![arXiv](https://img.shields.io/badge/arXiv-2612.21401-b31b1b.svg)](https://arxiv.org/abs/2612.21401)
+[![Hugging Face Dataset](https://img.shields.io/badge/🤗%20Hugging%20Face-Dataset-FFD21E)](https://huggingface.co/datasets/ishikawa-group/cathamip-data)
+
 CatHamIP (**Cat**alysis **Ham**iltonian **I**nteratomic **P**otential) is a machine-learning model that combines an interatomic potential and an electronic Hamiltonian for heterogeneous catalysis.
 
 From an atomic structure, CatHamIP predicts energy, forces, stress, and spin-polarized electronic Hamiltonians in a single calculation. The Hamiltonians can be used to calculate the density of states, d-band centers, band structures, and magnetic moments.
@@ -56,6 +59,10 @@ state = atoms_to_state(
 result = model(state)
 print(result["energy"], result["forces"], result["stress"])
 ```
+
+## Data availability
+
+The CatHamIP dataset is hosted on [Hugging Face](https://huggingface.co/datasets/ishikawa-group/cathamip-data).
 
 ## License
 
