@@ -45,7 +45,7 @@ The default is `mode="efsh"`. Choose `"efs"` to compute only energy, forces, and
 
 ## TorchSim
 
-The TorchSim interface requires Python 3.12 or later and PyTorch 2.8 or later. Install it with `pip install -e ".[torchsim]"`. TorchSim 0.6.2 was tested with the configuration above.
+The TorchSim interface requires Python 3.12 or later and PyTorch 2.13 or later. Install it with `pip install -e ".[torchsim]"`. TorchSim 0.8.0 was tested with the configuration above.
 
 ```python
 from ase.build import bulk

@@ -186,6 +186,41 @@ def test_pdos_selection_per_element(calc):
     plt.close(fig)
 
 
+def test_icohp_sum_rule(calc):
+    atoms = bulk("Fe", "bcc", a=2.87)
+    k = np.array([0.19, -0.31, 0.11])
+    es = calc.get_electronic_structure(
+        atoms,
+        kpts=[[0, 0, 0], k, -k],
+        kweights=[1, 2, 3],
+        tau=0.05,
+        reference="absolute",
+    )
+    geom = calc._electronic_geometry
+    # The first block is the on-site term. Each remaining block represents one bond.
+    onsite, *bonds = es.get_icohp(zip(geom.i, geom.j, geom.shift))
+    levels = es.get_eigenvalues() - es.get_fermi_level()
+    expected = np.nansum(es._occupation * es.kweights[:, None] * levels)
+    assert onsite + sum(bonds) == pytest.approx(expected, abs=1e-9)
+
+
+def test_cohp_pair_reversal(calc):
+    atoms = Atoms(
+        "CO",
+        positions=[[0, 0, 0], [1.16, 0, 0]],
+        cell=[3.9, 16, 16],
+        pbc=(True, False, False),
+    )
+    es = calc.get_electronic_structure(atoms, kpts=(3, 1, 1), projection="lowdin")
+    forward, reverse = [(0, 1, (-1, 0, 0))], [(1, 0, (1, 0, 0))]
+    _, a = es.get_cohp(forward, orbitals=("s", "p"))
+    _, b = es.get_cohp(reverse, orbitals=("p", "s"))
+    assert a.any()
+    np.testing.assert_array_equal(a, b)
+    first, second = es.get_icohp(forward + reverse)
+    assert first == second
+
+
 def test_repeated_mesh_reuses_geometry_and_conjugate_points(monkeypatch):
     """Reuse H₀ and S only for identical coordinates and restore the levels and projections
     for inversion partners (k and −k) in the input k-point order.

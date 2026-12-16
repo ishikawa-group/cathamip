@@ -50,6 +50,10 @@ class BlochBlocks:
             slices.append(sl)
             cursor = sl.stop
         packed = torch.as_tensor(packed, device=device)
+        # Keep the location of each representative block for bond projections.
+        self.i, self.j, self.shift = r.i, r.j, r.shift
+        self.offset, self.image = offset, inv.ravel()
+        self.starts, self.packed = packed_starts, packed
         base_groups = torch.as_tensor(np.concatenate(bases), device=device).split(
             list(map(len, bases))
         )
@@ -72,20 +76,34 @@ class BlochBlocks:
                     r.i, r.j, inv.flatten(), offset, widths, cols, packed_starts, packed
                 )
 
-    def at(self, k, *, real=False):
+    def block(self, edge):
+        """Return the two PAO slices and the packed S and H blocks for one edge."""
+        i, j = self.i[edge], self.j[edge]
+        left = slice(self.offset[i], self.offset[i + 1])
+        right = slice(self.offset[j], self.offset[j + 1])
+        rows, cols = left.stop - left.start, right.stop - right.start
+        start = self.starts[edge]
+        values = self.packed[:, start : start + rows * cols]
+        return left, right, values.view(-1, rows, cols)
+
+    def phase(self, k, *, real=False):
         if real:
             # When every component of 2k is an integer, the phase is exactly +1 or -1.
             signs = ((k.remainder(1) * 2) @ self.shifts.T).remainder(2)
-            phase = 1 - 2 * signs
-        else:
-            angle = (2 * torch.pi * k) @ self.shifts.T
-            phase = torch.complex(angle.cos(), angle.sin())
-        h = phase.new_zeros((len(k), self.channels + 1, self.n**2))
+            return 1 - 2 * signs
+        angle = (2 * torch.pi * k) @ self.shifts.T
+        return torch.complex(angle.cos(), angle.sin())
+
+    def at(self, k, *, real=False):
+        return self.assemble(self.phase(k, real=real))
+
+    def assemble(self, phase):
+        h = phase.new_zeros((len(phase), self.channels + 1, self.n**2))
         # Each matrix element occurs once per translation. Sum in lexicographic translation order.
         if (
             self.periodic is not None
-            and len(k)
-            and not (k.requires_grad and torch.is_grad_enabled())
+            and len(phase)
+            and not (phase.requires_grad and torch.is_grad_enabled())
         ):
             from ._bloch_kernel import sum_pairs
 
@@ -99,7 +117,7 @@ class BlochBlocks:
                 else:
                     h[:, :, index] += contribution
                 del contribution
-        h = h.view(len(k), self.channels + 1, self.n, self.n)
+        h = h.view(len(phase), self.channels + 1, self.n, self.n)
         if self.n <= 512:
             return h + h.mH
         # Symmetrize the diagonal tile, then update the rectangular tiles to its right and below
@@ -237,19 +255,33 @@ def _cpu_pair(h, s, tau):
     )
 
 
-def _solve(h, s, tau, *, groups=None, lowdin=False):
+def _solve(h, s, tau, *, groups=None, lowdin=False, bonds=None, phase=None):
     """Group structures and k points on the first axis and channels such as spin on the
     second to share the factors of S.
     """
     m, channels, n = h.shape[:3]
     device = h.device
     eout = s.real.new_full((m, channels, n), float("nan"))
-    # Skip projections along band paths. For DOS, accumulate by atom and angular momentum.
-    wout = (
-        torch.zeros_like(eout)
-        if groups is None
-        else s.real.new_zeros((m, channels, groups[1], n))
-    )
+    if bonds is not None:
+        wout = s.real.new_zeros((m, channels, len(bonds), n))
+    elif groups is not None:
+        wout = s.real.new_zeros((m, channels, groups[1], n))
+    else:
+        wout = torch.zeros_like(eout)
+
+    def store(idx, ch, e, c, w):
+        rank = e.shape[-1]
+        eout[idx, ch, :rank] = e
+        if bonds is None:
+            wout[idx, ch, ..., :rank] = w
+            return
+        # The reverse block contributes the complex conjugate. On-site blocks
+        # already carry a factor of 1/2 in the packed representation.
+        phases = phase[idx]
+        for p, (left, right, t, block) in enumerate(bonds):
+            product = block[ch].to(c.dtype) @ c[..., right, :]
+            term = (c[..., left, :].conj() * product).sum(-2)
+            wout[idx, ch, p, :rank] = 2 * (phases[..., t, None] * term).real
 
     diagnostics = s.real.new_empty((m, channels, 3))
     retry = torch.ones((m, channels), dtype=torch.bool, device=device)
@@ -303,12 +335,12 @@ def _solve(h, s, tau, *, groups=None, lowdin=False):
                 else:
                     e, y = torch.linalg.eigh(reduced)
                 c = x @ y
-                orthogonal = projector @ y if lowdin else None
+                orthogonal = projector @ y if lowdin and groups is not None else None
                 del y
                 r, p, o, w = _errors(
                     hk, sk, e, c, projector if tau else None, groups, orthogonal
                 )
-                del c, orthogonal
+                del orthogonal
                 good = torch.isfinite(r) & (p < TOL) & (o < TOL)
                 if not (tau or lowdin):
                     # Solve the Cholesky-reduced standard problem again with LAPACK and check
@@ -319,14 +351,15 @@ def _solve(h, s, tau, *, groups=None, lowdin=False):
                             torch.as_tensor(a, device=device)
                             for a in eigh(reduced[row].cpu().numpy(), driver="evd")
                         )
+                        c[row] = x[row] @ un
                         rn, pn, on, wn = _errors(
-                            hk[row], sk[row], en, x[row] @ un, None, groups, None
+                            hk[row], sk[row], en, c[row], None, groups, None
                         )
                         e[row], w[row], r[row], p[row], o[row] = en, wn, rn, pn, on
                         good[row] = (pn < TOL) & (on < TOL)
                     del reduced
-                eout[idx, ch, :rank] = e
-                wout[idx, ch, ..., :rank] = w
+                store(idx, ch, e, c, w)
+                del c
                 diagnostics[idx, ch] = torch.stack((r, p, o), dim=-1)
                 retry[idx, ch] = ~good
     except torch.linalg.LinAlgError:
@@ -336,7 +369,7 @@ def _solve(h, s, tau, *, groups=None, lowdin=False):
     for i, j in retry.nonzero().tolist():
         e, c, projector = _cpu_pair(h[i, j], s[i], tau)
         orthogonal = None
-        if lowdin:
+        if lowdin and groups is not None:
             v, u, _, _ = _checked_eigh(s[i])
             orthogonal = u @ (v.clamp_min(0).sqrt()[:, None] * (u.mH @ c))
         r, p, o, w = _errors(h[i, j], s[i], e, c, projector, groups, orthogonal)
@@ -347,11 +380,9 @@ def _solve(h, s, tau, *, groups=None, lowdin=False):
                 f"on the CPU (residual {r}, projected residual {p}, S-orthogonality error {o}). "
                 "Check the Hamiltonian H, the overlap matrix S, and the basis reduction threshold tau."
             )
-        rank = len(e)
         eout[i, j].fill_(float("nan"))
         wout[i, j].zero_()
-        eout[i, j, :rank] = e
-        wout[i, j, ..., :rank] = w
+        store(i, j, e, c, w)
         diagnostics[i, j] = torch.stack((r, p, o))
     return eout * HARTREE_EV, wout, diagnostics, retry | used_cpu, used_gpu_retry
 

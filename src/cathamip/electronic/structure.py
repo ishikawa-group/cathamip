@@ -12,7 +12,7 @@ from ase.dft.kpoints import BandPath, monkhorst_pack
 from ase.spectrum.band_structure import BandStructure
 from scipy.special import expit
 
-from ..openmx.topology import BASIS
+from ..openmx.topology import BASIS, HARTREE_EV
 from .solver import BlochBlocks, _gap_mu, _solve
 
 KB = 8.617333262145e-5  # eV/K
@@ -240,10 +240,10 @@ class ElectronicStructure:
         )
         # Assign each PAO using the same 26-slot basis table as the model.
         ell = np.repeat(np.arange(4), [3, 6, 10, 7])
-        groups = np.concatenate(
+        self._groups = np.concatenate(
             [4 * i + ell[BASIS[z]["slots"]] for i, z in enumerate(r.z)]
         )
-        self._levels, self._weights = self._bands(kpoints, groups)
+        self._levels, self._weights = self._bands(kpoints, self._groups)
         valid = np.isfinite(self._levels)
         degeneracy = 1 if spin_resolved else 2
         if electrons >= degeneracy * np.einsum("skn,k->", valid, kweights):
@@ -275,7 +275,7 @@ class ElectronicStructure:
         }
 
     @torch.no_grad()
-    def _bands(self, kpoints, groups=None):
+    def _bands(self, kpoints, groups=None, bonds=None):
         blocks = self._blocks
         device = blocks.device
         channels = blocks.channels
@@ -302,16 +302,21 @@ class ElectronicStructure:
             count = 4 * len(self._atoms)
             grouped = (torch.as_tensor(groups, device=device), count)
             weights = np.empty((*shape, count, blocks.n))
+        elif bonds is not None:
+            weights = np.empty((*shape, len(bonds), blocks.n))
 
         def solve(ids, real):
             ks = torch.as_tensor(points[ids], dtype=torch.float64, device=device)
-            matrices = blocks.at(ks, real=real)
+            phase = blocks.phase(ks, real=real)
+            matrices = blocks.assemble(phase)
             e, w, *_ = _solve(
                 matrices[:, 1:],
                 matrices[:, 0],
                 self.tau,
                 groups=grouped,
-                lowdin=grouped is not None and self.projection == "lowdin",
+                lowdin=weights is not None and self.projection == "lowdin",
+                bonds=bonds,
+                phase=phase,
             )
             levels[:, ids] = e.transpose(0, 1).cpu().numpy()
             if weights is not None:
@@ -419,23 +424,25 @@ class ElectronicStructure:
             if groups is None
             else self._weights[:, :, groups, :].sum(axis=2)
         )
-        mass = mass * self.kweights[None, :, None]
+        return self._weight_levels(mass, spin, occupied)
+
+    def _weight_levels(self, mass, spin, occupied):
+        mass = mass * self.kweights[:, None]
         if occupied:
             mass *= self._occupation
         if spin is None:
             return mass if self.spin_resolved else mass * 2, self._levels
         i = self._spin(spin)
-        return mass[i], self._levels[i]
+        return mass[..., i, :, :], self._levels[i]
 
-    def _dos(self, groups, spin, grid, sigma, occupied):
+    def _dos(self, mass, levels, grid, sigma):
         sigma = self.sigma if sigma is None else sigma
         if not np.isfinite(sigma) or sigma <= 0:
             raise ValueError(
                 "The Gaussian width (sigma) must be a positive finite value in eV"
             )
-        mass, levels = self._mass(groups, spin, occupied)
         valid = np.isfinite(levels)
-        energies, mass = levels[valid] - self._origin, mass[valid]
+        energies, mass = levels[valid] - self._origin, mass[..., valid]
         if grid is None:
             lo, hi = energies.min() - 8 * sigma, energies.max() + 8 * sigma
             grid = np.linspace(
@@ -446,11 +453,11 @@ class ElectronicStructure:
             raise ValueError(
                 "grid must be a nonempty one-dimensional array of finite energies in eV"
             )
-        density = np.empty_like(grid)
+        density = np.empty((*mass.shape[:-1], len(grid)))
         # Beyond 40σ the Gaussian rounds to zero in float64. Skip exp for distant levels.
         order = np.argsort(energies)
-        energies, mass = energies[order], mass[order]
-        step = min(32, max(1, 2_000_000 // len(mass)))
+        energies, mass = energies[order], mass[..., order]
+        step = min(32, max(1, 2_000_000 // len(energies)))
         norm = sigma * np.sqrt(2 * np.pi)
         for i in range(0, len(grid), step):
             sl = slice(i, i + step)
@@ -458,7 +465,9 @@ class ElectronicStructure:
             lo = energies.searchsorted(segment.min() - 40 * sigma)
             hi = energies.searchsorted(segment.max() + 40 * sigma, side="right")
             gauss = np.exp(-0.5 * ((segment[:, None] - energies[lo:hi]) / sigma) ** 2)
-            density[sl] = np.einsum("ij,j->i", gauss, mass[lo:hi]) / norm
+            density[..., sl] = (
+                np.einsum("ij,...j->...i", gauss, mass[..., lo:hi]) / norm
+            )
         return grid, density
 
     def get_dos(self, grid=None, *, spin=None, sigma=None, occupied=False):
@@ -469,7 +478,8 @@ class ElectronicStructure:
         the highest. With occupied=True, weight each level by its occupation before
         broadening so the integral gives the electron count.
         """
-        return self._dos(None, spin, grid, sigma, occupied)
+        mass, levels = self._mass(None, spin, occupied)
+        return self._dos(mass, levels, grid, sigma)
 
     def get_pdos(
         self,
@@ -488,7 +498,102 @@ class ElectronicStructure:
         match both indices (zero-based atom indices) and elements (symbols). Omitted filters include all values.
         """
         _, groups = self._selection(indices, elements, orbitals)
-        return self._dos(groups, spin, grid, sigma, occupied)
+        mass, levels = self._mass(groups, spin, occupied)
+        return self._dos(mass, levels, grid, sigma)
+
+    def _bond(self, pair, images):
+        if not isinstance(pair, (tuple, list, np.ndarray)) or len(pair) not in (2, 3):
+            raise ValueError("Specify each pair as (i, j) or (i, j, (t1, t2, t3))")
+        i, j = pair[:2]
+        indices = np.asarray([i, j])
+        if indices.shape != (2,) or indices.dtype.kind not in "iu":
+            raise ValueError("Specify zero-based integer atom indices for each pair")
+        choices = images.get((i, j), {})
+        if len(pair) == 3:
+            shift = np.asarray(pair[2])
+            if shift.shape != (3,) or shift.dtype.kind not in "iu":
+                raise ValueError("Specify the cell shift as three integers")
+            if tuple(shift) not in choices:
+                raise ValueError(f"No Hamiltonian block for pair {pair}")
+            return choices[tuple(shift)]
+        if not choices:
+            raise ValueError(f"No Hamiltonian block between atoms {i} and {j}")
+        atoms = self._atoms
+        delta = atoms.positions[j] - atoms.positions[i]
+        shifts = list(choices)
+        distances = np.linalg.norm(delta + shifts @ atoms.cell.array, axis=1)
+        nearest = np.isclose(distances, distances.min(), atol=1e-10, rtol=0)
+        if nearest.sum() != 1:
+            raise ValueError(
+                f"Equally near images for pair {pair}. Specify the cell shift."
+            )
+        return choices[shifts[distances.argmin()]]
+
+    def _bond_mass(self, pairs, orbitals, spin, occupied):
+        if orbitals is not None:
+            if (
+                not isinstance(orbitals, tuple)
+                or len(orbitals) != 2
+                or not set(orbitals) <= set("spdf")
+            ):
+                raise ValueError(
+                    "orbitals must be a tuple of two letters from 's', 'p', 'd', and 'f'"
+                )
+            angular = tuple("spdf".index(letter) for letter in orbitals)
+        blocks = self._blocks
+        images = {}
+        for edge, (i, j, t) in enumerate(zip(blocks.i, blocks.j, blocks.shift)):
+            images.setdefault((i, j), {})[tuple(t)] = (edge, False)
+            if i != j or t.any():
+                images.setdefault((j, i), {})[tuple(-t)] = (edge, True)
+
+        bonds = []
+        for pair in pairs:
+            edge, reverse = self._bond(pair, images)
+            left, right, values = blocks.block(edge)
+            block = values[1:] * HARTREE_EV - self._mu * values[0]
+            if orbitals is not None:
+                a, b = angular[::-1] if reverse else angular
+                mask = (self._groups[left, None] % 4 == a) & (
+                    self._groups[right] % 4 == b
+                )
+                block *= torch.as_tensor(mask, device=blocks.device)
+            bonds.append((left, right, blocks.image[edge], block))
+        if not bonds:
+            raise ValueError("Specify at least one pair")
+        _, weights = self._bands(self.kpoints, bonds=bonds)
+        return self._weight_levels(np.moveaxis(weights, 2, 0), spin, occupied)
+
+    def get_cohp(self, pairs, *, orbitals=None, grid=None, spin=None, sigma=None):
+        """Return energy (eV) and crystal orbital Hamilton populations (COHP, eV/eV)
+        with shapes (G,) and (P, G). Each level contributes its bond energy in eV
+        times the Gaussian density in states/eV. The grid and reference follow get_pdos.
+
+        Specify each pair as (i, j) or (i, j, (t1, t2, t3)) with zero-based atom
+        indices and an integer cell shift for j. Without a shift, use the nearest
+        stored image. A tie or a missing block raises ValueError. Each bond includes
+        both directions. The on-site term (i, i, (0, 0, 0)) is counted once.
+        Use orbitals=("d", "p") to select d on i and p on j, or omit orbitals for
+        all PAOs. Both spins are summed unless spin is "up" or "down".
+
+        Use the nonorthogonal PAO eigenvectors regardless of projection, including
+        after basis reduction. CatHamIP training removes a shift of the energy
+        origin proportional to S. The bond weights use H − μS with the absolute
+        Fermi level μ because this combination is invariant to that shift. Values
+        are therefore not directly comparable with LOBSTER's convention.
+        """
+        mass, levels = self._bond_mass(pairs, orbitals, spin, occupied=False)
+        return self._dos(mass, levels, grid, sigma)
+
+    def get_icohp(self, pairs, *, orbitals=None, spin=None):
+        """Return integrated COHP (eV per bond) as an array of shape (P,).
+
+        Use the same pairs, orbitals, spins, and H − μS as get_cohp. Sum the
+        discrete levels with k-point weights and Fermi–Dirac occupations before
+        any broadening.
+        """
+        mass, _ = self._bond_mass(pairs, orbitals, spin, occupied=True)
+        return mass.reshape(len(mass), -1).sum(axis=1)
 
     def _d_moments(self, indices, elements, spin, window):
         _, groups = self._selection(indices, elements, ["d"])
@@ -653,6 +758,29 @@ class ElectronicStructure:
         ax.set(xlabel=self._energy_label, ylabel="PDOS (states/eV)")
         if elements is not None:
             ax.legend()
+        return ax
+
+    def plot_cohp(
+        self,
+        pairs,
+        *,
+        orbitals=None,
+        ax=None,
+        grid=None,
+        spin=None,
+        sigma=None,
+        **style,
+    ):
+        """Plot −COHP (eV/eV) for each pair and return the Axes. See get_cohp."""
+        ax = _axes(ax)
+        pairs = list(pairs)
+        energy, cohp = self.get_cohp(
+            pairs, orbitals=orbitals, grid=grid, spin=spin, sigma=sigma
+        )
+        for pair, line in zip(pairs, cohp):
+            ax.plot(energy, -line, **({"label": str(pair)} | style))
+        ax.set(xlabel=self._energy_label, ylabel="−COHP (eV/eV)")
+        ax.legend()
         return ax
 
     def plot_d_band_center(
