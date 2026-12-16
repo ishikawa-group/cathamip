@@ -6,7 +6,7 @@ The interpolation follows RadialF, FT_PAO, and FT_ProExpn_VNA from OpenMX 4.0
 openmx4.0_gpu v1.1.1. For CatHamIP, the C interpolation and radial transform routines
 were ported to Python and PyTorch and modified to process grid points in batches.
 
-Ported 2026-11-25. Last modified 2026-12-07.
+Ported 2026-11-25. Last modified 2026-12-17.
 """
 
 import re
@@ -185,6 +185,17 @@ class Atom:
             self.orbitals[l] = self.all_orbitals[l][:, : int(count)]
         self.cutoff = float(field(pao, "radial.cutoff.pao"))
         self.density = table(pao, "valence.charge.density")[:, 2]
+        # VPS density.PCC contains log(r), r (bohr), and the spin-summed
+        # partial-core density (e/bohr³). Read_VPS in OpenMX SetPara_DFT.c
+        # adds column three directly to the normalized free-atom density.
+        self.pcc = None
+        if "<density.pcc" in vps.lower():
+            pcc = numbers(section(vps, "density.PCC"))
+            # Bound image enumeration before transfer to the device. Keep two
+            # extra knots for cubic interpolation past the last density > 10⁻¹².
+            last = (abs(pcc[:, 2]) > 1e-12).nonzero()[0].max(initial=0)
+            self.pcc_cutoff = float(pcc[min(last + 2, len(pcc) - 1), 1])
+            self.pcc = torch.as_tensor(pcc, device=device)
         self.charge = (
             float(field(vps, "valence.electron"))
             + float(field(vps, "AtomSpecies"))
@@ -225,11 +236,16 @@ def orbital_weights(energy):
     return torch.cat([e.repeat_interleave(2 * l + 1) for l, e in energy.items()])
 
 
-def neutral_potential(atom):
-    x, rv = atom.x, atom.rv
-    density = atom.density * (
+def normalized_density(atom):
+    """Normalize the PAO free-atom density with the OpenMX 4π∫ρ r³ d(log r) sum."""
+    x = atom.x
+    return atom.density * (
         atom.charge / (4 * pi * (x[1] - x[0]) * (atom.density * (3 * x).exp()).sum())
     )
+
+
+def density_interpolator(x, r, density):
+    """Interpolate a spherical density on the uniform logarithmic radial mesh."""
     y = torch.cat(
         (
             (2 * density[0] - density[1]).view(1),
@@ -238,8 +254,7 @@ def neutral_potential(atom):
         )
     )
 
-    def integral(low, high, power):
-        log_r, w = quadrature(low, high, x.device, 1500)
+    def interpolate(log_r):
         t = ((len(x) - 1) * (log_r - x[0]) / (x[-1] - x[0])).clamp(0, len(x) - 1)
         i = t.long().clamp_max(len(x) - 2)
         dt = t - i
@@ -247,7 +262,18 @@ def neutral_potential(atom):
         rho = b + 0.5 * dt * (
             (((d - a - 3 * (c - b)) * dt - d + 4 * c - 5 * b + 2 * a) * dt) + (c - a)
         )
-        rho = torch.where(log_r < x[0], origin(atom.r, y, log_r.exp()), rho)
+        return torch.where(log_r < x[0], origin(r, y, log_r.exp()), rho)
+
+    return interpolate
+
+
+def neutral_potential(atom):
+    x, rv = atom.x, atom.rv
+    interpolate = density_interpolator(x, atom.r, normalized_density(atom))
+
+    def integral(low, high, power):
+        log_r, w = quadrature(low, high, x.device, 1500)
+        rho = interpolate(log_r)
         return (w * rho * (power * log_r).exp()).sum(1)
 
     log_r = rv.log()[:, None]

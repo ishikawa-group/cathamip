@@ -313,8 +313,9 @@ class CatHamIPCalculator(Calculator):
         Window bounds are always relative to the Fermi level μ. Use electrons to
         override the neutral valence electron count. max_matrices limits the number
         of matrices processed at once. The default, "auto", uses available GPU memory
-        or a limit of 4 on the CPU. Directions with overlap eigenvalues at or below
-        the dimensionless threshold tau (default 0.01) are discarded. reference can
+        or a CPU limit of 4, with larger batches for the density matrix of small
+        systems. Directions with overlap eigenvalues at or below the dimensionless
+        threshold tau (default 0.01) are discarded. reference can
         be "fermi", "absolute", or an energy origin in eV. projection can be "mulliken"
         or "lowdin". Missing cell vectors along nonperiodic axes are filled with vacuum.
         """
@@ -369,6 +370,7 @@ class CatHamIPCalculator(Calculator):
             atoms,
             pred,
             self.device,
+            radial={z: self._assembler.atoms[z] for z in set(atoms.numbers)},
             spin_resolved=self.spin_model is not None,
             kmesh=mesh,
             kspacing=kspacing,

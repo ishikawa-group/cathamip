@@ -20,6 +20,10 @@ icohp = es.get_icohp([(0, 0, (1, 0, 0))])
 ax = es.plot_cohp([(0, 0, (1, 0, 0))])
 center, gap = es.get_d_band_center(), es.get_band_gap()
 moments = es.get_magnetic_moments()
+charges = es.get_charges()  # e
+bader_charges = es.get_bader_charges()  # e
+density = es.get_density()  # Valence electrons per Å³
+es.write_cube("Fe_up.cube", spin="up")
 # Follow the standard k-point path using the Fermi level μ from the original mesh.
 bands = es.get_band_structure()
 ax = es.plot_band_structure(bands)

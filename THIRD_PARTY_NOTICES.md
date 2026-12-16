@@ -8,7 +8,7 @@ The OpenMX copyright notice reads “Copyright (c) Taisuke Ozaki and OpenMX cont
 
 | CatHamIP file | Upstream routines and principal modifications | Created | Last modified |
 |---|---|---|---|
-| `src/cathamip/openmx/_h0_radial.py` | Batched the interpolation and radial transforms from RadialF, FT_PAO, FT_NLP, NLRF_BesselF (Set_Nonlocal.c), and FT_ProExpn_VNA across grid points in PyTorch | 2026-11-25 | 2026-12-07 |
+| `src/cathamip/openmx/_h0_radial.py` | Batched the interpolation and radial transforms from RadialF, FT_PAO, FT_NLP, NLRF_BesselF (Set_Nonlocal.c), and FT_ProExpn_VNA across grid points in PyTorch. Read partial-core densities and shared the logarithmic density interpolation with Bader analysis | 2026-11-25 | 2026-12-17 |
 | `src/cathamip/openmx/_two_center.py` | Batched the two-center integrals from Set_OLP_Kin and Set_ProExpn_VNA by element pair and displacement in PyTorch | 2026-11-25 | 2026-12-07 |
 | `src/cathamip/openmx/_openmx_tables.py` | Computed the coefficients and quadrature nodes from Gaunt.c, SetPara_DFT.c, and Gauss_Legendre2 in NumPy | 2026-11-26 | 2026-11-26 (numerical routines), 2026-11-27 (UTF-8 input), 2026-12-07 (comments and messages) |
 | `src/cathamip/openmx/assembly.py` | Grouped neighbor selection from truncation.c and projector sums from Set_ProExpn_VNA by element pair in PyTorch | 2026-11-25 | 2026-12-07 |

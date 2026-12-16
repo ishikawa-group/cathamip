@@ -13,9 +13,11 @@ from ase.spectrum.band_structure import BandStructure
 from scipy.special import expit
 
 from ..openmx.topology import BASIS, HARTREE_EV
+from . import density
 from .solver import BlochBlocks, _gap_mu, _solve
 
 KB = 8.617333262145e-5  # eV/K
+_CUDA_MATRIX_LIMIT = 48
 
 
 @cache
@@ -43,7 +45,7 @@ def _batched_eigh_safe():
     return False
 
 
-def _solve_cuda_batches(ids, solve, device, channels):
+def _solve_cuda_batches(ids, solve, device, channels, limit=_CUDA_MATRIX_LIMIT):
     """Estimate batch size from the additional memory for one k point and retry
     unprocessed points after an OOM.
     """
@@ -56,7 +58,7 @@ def _solve_cuda_batches(ids, solve, device, channels):
     peak = max(1, torch.cuda.max_memory_allocated(device) - base)
     free, _ = torch.cuda.mem_get_info(device)
     step = (
-        max(1, min(48 // channels, int(0.8 * free) // peak))
+        max(1, min(limit // channels, int(0.8 * free) // peak))
         if _batched_eigh_safe()
         else 1
     )
@@ -183,6 +185,7 @@ class ElectronicStructure:
         prediction,
         device,
         *,
+        radial,
         spin_resolved,
         kmesh,
         kspacing,
@@ -222,6 +225,9 @@ class ElectronicStructure:
         self.reference, self.projection = reference, projection
         self.spin_resolved, self.max_matrices = spin_resolved, max_matrices
         self._atoms = atoms.copy()
+        self._radial = radial
+        self._valence = np.array([radial[z].charge for z in atoms.numbers])
+        self._density_matrix = None
         self._symbols = np.array(atoms.get_chemical_symbols())
         r = prediction.record
         self._model_moments = prediction.moments
@@ -275,7 +281,7 @@ class ElectronicStructure:
         }
 
     @torch.no_grad()
-    def _bands(self, kpoints, groups=None, bonds=None):
+    def _bands(self, kpoints, groups=None, bonds=None, matrix=None):
         blocks = self._blocks
         device = blocks.device
         channels = blocks.channels
@@ -295,7 +301,7 @@ class ElectronicStructure:
             )
         points = np.asarray(list(unique))
         shape = (channels, len(points))
-        levels = np.empty((*shape, blocks.n))
+        levels = np.empty((*shape, blocks.n)) if matrix is None else None
         weights = None
         grouped = None
         if groups is not None:
@@ -305,8 +311,26 @@ class ElectronicStructure:
         elif bonds is not None:
             weights = np.empty((*shape, len(bonds), blocks.n))
 
+        if matrix is not None:
+            indices = blocks.density_indices()
+            scratch = torch.empty_like(matrix)
+            # Inversion partners have the same real-space contribution even
+            # when the input k points carry different weights.
+            occupied = np.zeros((len(points), channels, blocks.n))
+            np.add.at(
+                occupied,
+                index,
+                self._occupation[:channels].transpose(1, 0, 2)
+                * self.kweights[:, None, None],
+            )
+
         def solve(ids, real):
-            ks = torch.as_tensor(points[ids], dtype=torch.float64, device=device)
+            if matrix is None:
+                ks = torch.as_tensor(points[ids], dtype=torch.float64, device=device)
+                f = None
+            else:
+                part = slice(ids.start, ids.stop)
+                ks, f = coordinates[part], occupations[part]
             phase = blocks.phase(ks, real=real)
             matrices = blocks.assemble(phase)
             e, w, *_ = _solve(
@@ -314,10 +338,15 @@ class ElectronicStructure:
                 matrices[:, 0],
                 self.tau,
                 groups=grouped,
-                lowdin=weights is not None and self.projection == "lowdin",
+                lowdin=(weights is not None or matrix is not None)
+                and self.projection == "lowdin",
+                occupations=f,
                 bonds=bonds,
                 phase=phase,
             )
+            if matrix is not None:
+                blocks.accumulate_density(matrix, phase, w, indices, scratch)
+                return
             levels[:, ids] = e.transpose(0, 1).cpu().numpy()
             if weights is not None:
                 weights[:, ids] = w.transpose(0, 1).cpu().numpy()
@@ -326,16 +355,35 @@ class ElectronicStructure:
         # separately.
         real_points = (np.remainder(points, 0.5) == 0).all(axis=1)
         auto = self.max_matrices == "auto"
+        limit = self.max_matrices
+        if auto:
+            limit = _CUDA_MATRIX_LIMIT if device.type == "cuda" else 4
+            if matrix is not None:
+                # Amortize assembly and eigensolver overhead for small PAO bases.
+                # Increase the cap only while a batch of complex matrices fits in 4 MiB.
+                limit = max(limit, min(256, 2**18 // blocks.n**2))
         for real in (bool(real_points[0]), not bool(real_points[0])):
             ids = np.flatnonzero(real_points == real)
             if not len(ids):
                 continue
+            if matrix is not None:
+                # Transfer each group once, then use contiguous views, including
+                # when cuSOLVER must diagonalize just one k point at a time.
+                coordinates = torch.as_tensor(
+                    points[ids], dtype=torch.float64, device=device
+                )
+                occupations = torch.as_tensor(occupied[ids], device=device)
+                ids = range(len(ids))
             if device.type == "cuda" and auto:
-                _solve_cuda_batches(ids, partial(solve, real=real), device, channels)
+                _solve_cuda_batches(
+                    ids, partial(solve, real=real), device, channels, limit
+                )
             else:
-                step = max(1, (4 if auto else self.max_matrices) // channels)
+                step = max(1, limit // channels)
                 for start in range(0, len(ids), step):
                     solve(ids[start : start + step], real)
+        if matrix is not None:
+            return
         if len(points) < len(kpoints):
             levels = levels[:, index]
             if weights is not None:
@@ -660,13 +708,86 @@ class ElectronicStructure:
                 'source must be "population" or "model". '
                 'Omit spin when using source="model".'
             )
-        pop = np.einsum(
-            "skgn,skn,k->sg", self._weights, self._occupation, self.kweights
-        )
-        pop = pop.reshape(len(pop), -1, 4).sum(-1)
+        pop = self._populations()
         if spin is not None:
             return pop[self._spin(spin)] * (1 if spin in ("up", 0) else -1)
         return pop[0] - pop[-1]
+
+    def _populations(self):
+        pop = np.einsum(
+            "skgn,skn,k->sg", self._weights, self._occupation, self.kweights
+        )
+        return pop.reshape(len(pop), -1, 4).sum(-1)
+
+    def get_charges(self):
+        """Return net atomic charges (e) as an array of shape (A,).
+
+        Subtract the spin-summed Mulliken or Löwdin population, according to
+        projection, from each neutral valence count. Positive means electron loss.
+        """
+        pop = self._populations()
+        return self._valence - (pop[0] + pop[-1])
+
+    @torch.no_grad()
+    def _density(self, spacing, shape, spin):
+        shape = density.grid_shape(self._atoms.cell, spacing, shape)
+        channel = None if spin is None else self._spin(spin)
+        blocks = self._blocks
+        if self._density_matrix is None:
+            p = torch.zeros_like(blocks.packed[1:])
+            self._bands(self.kpoints, matrix=p)
+            # Packed S has half-weight on site and one copy of each bond.
+            trace = 2 * (p @ blocks.packed[0])
+            if not np.isclose((trace[0] + trace[-1]).item(), self.electrons, rtol=1e-8):
+                raise ValueError(
+                    "The density matrix trace Tr[PS] differs from the electron count"
+                )
+            self._density_matrix = p
+        p = self._density_matrix
+        # A single solved channel represents both spins.
+        up, down = p[0], p[-1]
+        matrix = up + down if channel is None else (up, down)[channel]
+        return density.evaluate(self._atoms, self._radial, blocks, matrix, shape)
+
+    def get_density(self, spacing=density.DEFAULT_SPACING, *, shape=None, spin=None):
+        """Return the valence electron density (e/Å³) on the cell grid.
+
+        The cell includes any added vacuum. Grid point (i, j, k) of shape
+        (n1, n2, n3) is at fractional coordinates (i/n1, j/n2, k/n3).
+        An explicit shape overrides the maximum spacing (Å) along each cell
+        vector. Sum both spins by default or select "up" or "down".
+        """
+        return self._density(spacing, shape, spin).cpu().numpy()
+
+    def get_bader_charges(
+        self, spacing=density.BADER_SPACING, *, shape=None, reference="core"
+    ):
+        """Return net Bader charges (e) as an array of shape (A,).
+
+        Both modes integrate the total valence density and use the neutral
+        valence counts of get_charges. Positive means electron loss. Define
+        basins with the core correction by default, or use reference="valence"
+        to define them with the valence density alone. The default spacing
+        (Å) is finer than that of get_density. An explicit grid shape
+        overrides spacing.
+        """
+        if reference not in ("core", "valence"):
+            raise ValueError('reference must be "core" or "valence"')
+        rho = self._density(spacing, shape, None)
+        field = None
+        if reference == "core":
+            field = density.core_density(self._atoms, self._radial, rho.shape).add_(rho)
+        counts = density.bader_partition(
+            rho, self._atoms.cell, self._atoms.positions, reference=field, volumes=False
+        )
+        return self._valence - counts
+
+    def write_cube(
+        self, path, *, spacing=density.DEFAULT_SPACING, shape=None, spin=None
+    ):
+        """Write get_density to a Gaussian cube in e/bohr³ with origin (0, 0, 0)."""
+        rho = self.get_density(spacing, shape=shape, spin=spin)
+        density.write_cube(path, self._atoms, rho, self._valence)
 
     def get_band_gap(self):
         """Return the band gap (eV) on the k-point mesh: the conduction band minimum minus

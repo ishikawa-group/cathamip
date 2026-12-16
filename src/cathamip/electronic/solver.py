@@ -86,6 +86,39 @@ class BlochBlocks:
         values = self.packed[:, start : start + rows * cols]
         return left, right, values.view(-1, rows, cols)
 
+    def density_indices(self):
+        """Map (translation, row, column) into packed pair order for the k sum."""
+        # Limit the dense Fourier transform to 32 MiB in complex128. Larger
+        # systems contract only the stored blocks.
+        if self.channels * len(self.shifts) * self.n**2 > 2**21:
+            return None
+        return torch.cat(
+            [
+                (t * self.n**2 + base[:, None] + local).flatten()
+                for t, base, local, _ in self.blocks
+            ]
+        )
+
+    def accumulate_density(self, out, phase, pairs, indices, scratch):
+        """Sum a completed batch of occupied orbital products over k points."""
+        pairs = pairs.flatten(2)
+        if indices is not None:
+            # S_ij(k) uses +k·T. Multiply by that phase without conjugating it.
+            # Sum all k points before gathering the representative PAO blocks.
+            translated = phase.T @ pairs.transpose(0, 1)
+            torch.index_select(translated.real.flatten(1), 1, indices, out=scratch)
+        else:
+            start = 0
+            for t, base, local, values in self.blocks:
+                index = (base[:, None] + local).flatten()
+                stop = start + values.shape[-1]
+                scratch[:, start:stop] = (
+                    pairs[:, :, index] * phase[:, t, None, None]
+                ).real.sum(0)
+                start = stop
+        # An OOM before this point can safely retry the same k points.
+        out.add_(scratch)
+
     def phase(self, k, *, real=False):
         if real:
             # When every component of 2k is an integer, the phase is exactly +1 or -1.
@@ -255,14 +288,19 @@ def _cpu_pair(h, s, tau):
     )
 
 
-def _solve(h, s, tau, *, groups=None, lowdin=False, bonds=None, phase=None):
+def _solve(
+    h, s, tau, *, groups=None, lowdin=False, bonds=None, phase=None, occupations=None
+):
     """Group structures and k points on the first axis and channels such as spin on the
-    second to share the factors of S.
+    second to share the factors of S. With k-weighted occupations, return the
+    occupied PAO products for each k point and channel in place of level weights.
     """
     m, channels, n = h.shape[:3]
     device = h.device
     eout = s.real.new_full((m, channels, n), float("nan"))
-    if bonds is not None:
+    if occupations is not None:
+        wout = torch.empty_like(h)
+    elif bonds is not None:
         wout = s.real.new_zeros((m, channels, len(bonds), n))
     elif groups is not None:
         wout = s.real.new_zeros((m, channels, groups[1], n))
@@ -272,6 +310,12 @@ def _solve(h, s, tau, *, groups=None, lowdin=False, bonds=None, phase=None):
     def store(idx, ch, e, c, w):
         rank = e.shape[-1]
         eout[idx, ch, :rank] = e
+        if occupations is not None:
+            # A LAPACK retry overwrites the failed row of weighted c_i* c_j
+            # before the Fourier sum.
+            f = occupations[idx, ch, :rank]
+            wout[idx, ch] = (c.conj() * f[..., None, :]) @ c.mT
+            return
         if bonds is None:
             wout[idx, ch, ..., :rank] = w
             return

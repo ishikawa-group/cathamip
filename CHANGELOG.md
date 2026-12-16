@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.0.3] - 2026-12-17
+
+- Add `get_charges`, `get_density`, `get_bader_charges`, and `write_cube` to `ElectronicStructure` for atomic charges, valence densities of each spin or both spins, and Gaussian cube export.
+- Define Bader basins with a core-corrected reference by default and integrate the valence density. Use `reference="valence"` for valence-only basins.
+
 ## [0.0.2] - 2026-12-16
 
 - Add `get_cohp`, `get_icohp`, and `plot_cohp` to `ElectronicStructure` for crystal orbital Hamilton population (COHP) analysis of atom pairs.
