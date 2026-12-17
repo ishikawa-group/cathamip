@@ -65,6 +65,43 @@ def test_openmx_spherical_bessel_near_origin_and_turning_point():
         )
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_shared_cuda_integral_kernels():
+    from scipy.special import spherical_jn
+
+    from cathamip.model.fast import triton_available
+
+    if not triton_available("cuda"):
+        pytest.skip("requires Triton")
+    from cathamip.openmx._bessel_kernel import evaluate
+    from cathamip.openmx._projection_kernel import products
+
+    # Alternate orders and table shapes within the same compiled kernels.
+    x = np.r_[0.0, np.geomspace(1e-12, 1000, 250), np.arange(15) + 0.5]
+    for order in (2, 12, 0, 8, 14):
+        values = evaluate(torch.as_tensor(x, device="cuda"), order)
+        assert len(values) == order + 1
+        for ell, value in enumerate(values):
+            np.testing.assert_allclose(
+                value.cpu(), spherical_jn(ell, x), atol=1e-14, rtol=0
+            )
+
+    energy = torch.arange(1, 12, dtype=torch.float64, device="cuda")
+    for neutral in (False, True):
+        dtype = torch.float32 if neutral else torch.float64
+        for rows, cols, count in [(5, 19, 3), (14, 5, 1), (19, 14, 16)]:
+            left = torch.arange(2 * rows * 11, device="cuda", dtype=dtype).view(
+                2, rows, 11
+            )
+            right = torch.arange(count * cols * 11, device="cuda", dtype=dtype).view(
+                count, cols, 11
+            )
+            keys = torch.tensor([0, count, 2 * count - 1], device="cuda")
+            actual = products(left, right, keys, energy, neutral)
+            expected = (left[keys // count] * energy) @ right[keys % count].double().mT
+            torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+
+
 def test_nonlocal_bessel_first_interval_and_short_tables():
     from cathamip.openmx._h0_radial import nonlocal_bessel
 

@@ -7,7 +7,8 @@ import triton
 import triton.language as tl
 
 
-@triton.jit
+# Share a kernel across element pairs with the same projection channels.
+@triton.jit(do_not_specialize=["nright", "rows", "cols"])
 def _contract(
     left,
     right,
@@ -15,8 +16,8 @@ def _contract(
     energy,
     out,
     nright,
-    rows: tl.constexpr,
-    cols: tl.constexpr,
+    rows,
+    cols,
     channels: tl.constexpr,
     width: tl.constexpr,
     neutral: tl.constexpr,

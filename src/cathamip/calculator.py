@@ -302,6 +302,7 @@ class CatHamIPCalculator(Calculator):
         projection="mulliken",
         electrons=None,
         max_matrices="auto",
+        cache_eigenvectors=False,
     ):
         """Compute H₀, S, ΔH, and the electronic structure at the sampled k points.
 
@@ -319,10 +320,18 @@ class CatHamIPCalculator(Calculator):
         threshold tau (default 0.01) are discarded. reference can
         be "fermi", "absolute", or an energy origin in eV. projection can be "mulliken"
         or "lowdin". Missing cell vectors along nonperiodic axes are filled with vacuum.
+
+        Set cache_eigenvectors=True to reuse the sampled PAO coefficients for
+        COHP, ICOHP, and densities. This retains up to 16 N² bytes on the
+        calculation device per distinct k point and spin channel for N PAOs,
+        even when max_matrices limits the batch size. By default, coefficients
+        are released after each batch.
         """
         from .electronic.structure import ElectronicStructure, sampling
         from .openmx.assembly import BatchH0
 
+        if not isinstance(cache_eigenvectors, (bool, np.bool_)):
+            raise TypeError("cache_eigenvectors must be True or False")
         if "delta_h" not in self.implemented_properties:
             raise PropertyNotImplementedError(
                 'Use mode="efsh" or "h" to compute the electronic structure'
@@ -384,6 +393,7 @@ class CatHamIPCalculator(Calculator):
             reference=reference,
             projection=projection,
             max_matrices=max_matrices,
+            cache_eigenvectors=cache_eigenvectors,
             electrons=sum(self.openmx_species[s]["valence"] for s in symbols)
             if electrons is None
             else electrons,

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.6] - 2026-12-17
+
+- Speed up `get_electronic_structure` for new structures by finding atom pairs with ASE's neighbor tree and by sharing compiled CUDA kernels for the OpenMX integrals across element pairs.
+- Add `cache_eigenvectors` to `get_electronic_structure`. With `cache_eigenvectors=True`, `get_cohp`, `get_icohp`, `get_density_matrix`, and `get_density` reuse the PAO coefficients from the k-point mesh instead of solving the eigenproblems again.
+- Reuse the minimal-basis COHP weights of the previous `get_cohp` or `get_icohp` call when the next call uses the same pairs and orbitals.
+- Speed up the accuracy checks of large CUDA eigenproblems and the evaluation of densities on GPUs with free memory.
+
 ## [0.0.5] - 2026-12-17
 
 - Add `get_eigenvectors`, `get_basis`, and `get_density_matrix` to `ElectronicStructure` for eigenvectors at one k point, the PAO order of matrix rows, and real-space density matrix blocks.

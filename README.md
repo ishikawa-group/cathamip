@@ -39,6 +39,8 @@ print(es.get_d_band_center(), es.get_magnetic_moments())
 
 `kpts=(8, 8, 8)` specifies the dimensions of a Monkhorst–Pack mesh. If `kpts` is omitted, `kspacing` (default 0.22 Å⁻¹) sets the mesh density along periodic directions. To supply individual k points, pass their fractional coordinates, for example `kpts=[[0, 0, 0], [0.5, 0, 0]]`. Optionally pass their relative weights in `kweights`.
 
+For several bond or density analyses of the same structure, pass `cache_eigenvectors=True` to `get_electronic_structure`. This lets `get_icohp`, `get_cohp`, `get_density_matrix`, and `get_density` reuse the PAO coefficients. The cache uses up to 16 N² bytes on the calculation device per independent k point and spin channel, where N is the number of PAOs. The default is `False`.
+
 The pip distribution includes weights only for the default fine-tuned model, `cathamip_pbe_v1_ft`. To use the pretrained model after installing from a checkout with `pip install -e .`, set `model="cathamip_pbe_v1_pretrained"`. For other installations, obtain `src/cathamip/resources/cathamip_pbe_v1_pretrained.pt` from the repository and pass its path to `model=`.
 
 The default is `mode="efsh"`. Choose `"efs"` to compute only energy, forces, and stress (EFS), or `"h"` to compute only the electronic structure.

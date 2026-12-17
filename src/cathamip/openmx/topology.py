@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 import numpy as np
-from ase.neighborlist import primitive_neighbor_list
+from ase.neighborlist import PrimitiveNeighborList, primitive_neighbor_list
 
 RESOURCES = Path(__file__).resolve().parents[1] / "resources"
 BASIS_PATH = RESOURCES / "basis.json"
@@ -14,21 +14,50 @@ BASIS_SHA = hashlib.sha256(BASIS_PATH.read_bytes()).hexdigest()
 BOHR = 0.529177249  # OpenMX 4.0 BohrR in angstroms (openmx_common.h)
 
 
-def pairs(z, pos, cell, pbc, cutoff=None):
-    if cutoff is None:
-        unknown = sorted(set(z) - BASIS.keys())
-        if unknown:
-            raise ValueError(f"OpenMX basis unavailable for Z={unknown}")
-        cutoff = [BASIS[int(k)]["radius_bohr"] * BOHR for k in z]
-    pbc = np.broadcast_to(pbc, (3,))
-    cell, pos = np.asarray(cell), np.asarray(pos)
-    i, j, shift = primitive_neighbor_list(
-        "ijS", pbc, cell, pos, cutoff, self_interaction=False
-    )
+def _radii(z):
+    unknown = sorted(set(z) - BASIS.keys())
+    if unknown:
+        raise ValueError(f"OpenMX basis unavailable for Z={unknown}")
+    return np.array([BASIS[int(k)]["radius_bohr"] * BOHR for k in z])
+
+
+def _ordered(i, j, shift):
     # OpenMX places T=0 first within an atom pair, then sorts images lexicographically.
     nonzero = np.any(shift != 0, axis=1)
     order = np.lexsort((shift[:, 2], shift[:, 1], shift[:, 0], nonzero, j, i))
     return i[order], j[order], shift[order]
+
+
+def pairs(z, pos, cell, pbc, cutoff=None):
+    if cutoff is None:
+        cutoff = _radii(z)
+    pbc = np.broadcast_to(pbc, (3,))
+    cell, pos = np.asarray(cell), np.asarray(pos)
+    return _ordered(
+        *primitive_neighbor_list("ijS", pbc, cell, pos, cutoff, self_interaction=False)
+    )
+
+
+def _tree_pairs(z, pos, cell, pbc):
+    """Find one direction per pair without padding bins to the densest bin."""
+    radii = _radii(z)
+    # ASE's tree wraps positions. Include a small skin, then apply the strict
+    # cutoff in the original coordinates, as in primitive_neighbor_list.
+    neighbors = PrimitiveNeighborList(radii, skin=1e-8, self_interaction=False)
+    neighbors.update(np.broadcast_to(pbc, (3,)), cell, pos)
+    indices, images = zip(*(neighbors.get_neighbors(i) for i in range(len(z))))
+    i = np.repeat(np.arange(len(z)), list(map(len, indices)))
+    j, shift = np.concatenate(indices), np.concatenate(images)
+    delta = pos[j] - pos[i] + shift @ cell
+    keep = np.sqrt((delta * delta).sum(axis=1)) < radii[i] + radii[j]
+    i, j, shift = i[keep], j[keep], shift[keep]
+    # The first directed edge in OpenMX order has i < j or, for periodic
+    # self-images, a negative first nonzero translation component.
+    tx, ty, tz = shift.T
+    first = np.where(tx, tx, np.where(ty, ty, tz))
+    reverse = (i > j) | ((i == j) & (first > 0))
+    shift[reverse] *= -1
+    return _ordered(np.minimum(i, j), np.maximum(i, j), shift)
 
 
 def reverse_edges(i, j, shift):
@@ -54,12 +83,16 @@ HARTREE_EV = 27.211386024367243  # ase.units.Hartree
 
 def representative_pairs(z, pos, cell, pbc):
     """On-site blocks first, then one directed edge for each pair of opposite edges (calculator order)."""
-    i, j, t = pairs(z, pos, cell, pbc)
-    keep = np.arange(len(i)) < reverse_edges(i, j, t)
     n = len(z)
+    if n >= 64:
+        i, j, t = _tree_pairs(z, np.asarray(pos), np.asarray(cell), pbc)
+    else:
+        i, j, t = pairs(z, pos, cell, pbc)
+        keep = np.arange(len(i)) < reverse_edges(i, j, t)
+        i, j, t = i[keep], j[keep], t[keep]
     a = np.arange(n)
     return (
-        np.r_[a, i[keep]],
-        np.r_[a, j[keep]],
-        np.vstack((np.zeros((n, 3), int), t[keep])),
+        np.r_[a, i],
+        np.r_[a, j],
+        np.vstack((np.zeros((n, 3), int), t)),
     )

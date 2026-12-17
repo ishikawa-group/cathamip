@@ -9,6 +9,21 @@ from ase import Atoms
 
 from cathamip.electronic import solver, structure
 from cathamip.openmx import assembly
+from cathamip.openmx.topology import BOHR, pairs, representative_pairs, reverse_edges
+
+
+@pytest.mark.parametrize("pbc", [(True, True, True), (True, False, True), (False,) * 3])
+def test_tree_representatives_in_openmx_order(pbc):
+    # Include unwrapped atoms, self-images, and a pair right at the PAO cutoff.
+    cell = np.array([[8, 0, 0], [1, 16, 0], [-1, 2, 14]], float)
+    z = np.tile([1, 1, 56, 8], 16)
+    pos = np.random.default_rng(42).uniform(-0.2, 1.2, (len(z), 3)) @ cell
+    pos[:2] = [[0, 0, 0], [12 * BOHR, 0, 0]]
+    i, j, t = pairs(z, pos, cell, pbc)
+    keep = np.arange(len(i)) < reverse_edges(i, j, t)
+    actual = representative_pairs(z, pos, cell, pbc)
+    for array, expected in zip(actual, (i, j, t)):
+        np.testing.assert_array_equal(array[len(z) :], expected[keep])
 
 
 def test_exact_half_grid_and_order(calc, monkeypatch):

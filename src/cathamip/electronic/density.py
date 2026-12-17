@@ -198,12 +198,17 @@ def evaluate(atoms, radial, blocks, matrix, shape):
     pairs, keys, values = _pair_table(blocks, matrix, width, ids, shifts)
     species = atoms.numbers[ids]
     orbitals = {z: _Orbitals(atom) for z, atom in radial.items()}
+    limit = 1_000_000
+    if matrix.is_cuda:
+        # Amortize per-species interpolation and launch overhead across more
+        # tiles when there is room for the local matrices and their products.
+        free, _ = torch.cuda.mem_get_info(matrix.device)
+        limit = 16_000_000 if free >= 4 * 2**30 else 4_000_000
     # Group tiles with the same number of images for batched matrix products.
     for size in np.unique(sizes[sizes > 0]):
         selected = np.flatnonzero(sizes == size)
         # Bound both the local P matrices and the point-by-orbital workspace.
         n = int(size * width)
-        limit = 4_000_000 if matrix.is_cuda else 1_000_000
         batch = max(1, limit // (n * max(n, len(offsets))))
         for start in range(0, len(selected), batch):
             indices = selected[start : start + batch]

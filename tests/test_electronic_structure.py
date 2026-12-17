@@ -361,6 +361,67 @@ def test_minimal_periodic_bonds(calc, monkeypatch):
         calc.get_electronic_structure(atoms, kpts=es.kpoints).get_cohp(pairs)
 
 
+def test_minimal_cohp_reuses_only_matching_weights(calc, monkeypatch):
+    es = calc.get_electronic_structure(molecule("CO"))
+    calls = 0
+    bands = es._bands
+
+    def count(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return bands(*args, **kwargs)
+
+    monkeypatch.setattr(es, "_bands", count)
+    expected = es.get_icohp([(0, 1)], orbitals=("s", "p"))
+    es.get_cohp([(1, 0)], orbitals=("p", "s"), grid=[0.0], spin="up")
+    assert calls == 1
+    es.get_icohp([(0, 1)], orbitals=("p", "s"))
+    es.get_icohp([(0, 0)], orbitals=("p", "s"))
+    np.testing.assert_array_equal(es.get_icohp([(0, 1)], orbitals=("s", "p")), expected)
+    assert calls == 4
+
+
+@pytest.mark.parametrize("magnetic", [False, True])
+def test_cached_mesh_projections(calc, monkeypatch, magnetic):
+    if magnetic:
+        atoms = bulk("Fe", "bcc", a=2.87)
+        options = {"kpts": (3, 3, 3), "tau": 0.05}
+        bonds = [(0, 0, (0, 0, 0))]
+    else:
+        atoms = Atoms(
+            "CO", positions=[[0, 0, 0], [1.16, 0, 0]], cell=[3.9, 16, 16], pbc=True
+        )
+        options = {"kpts": (3, 1, 1), "projection": "lowdin", "tau": 0}
+        bonds = [(0, 1, (-1, 0, 0)), (0, 1)]
+
+    def analyses(es):
+        return (
+            es.get_eigenvalues(),
+            es.get_charges(),
+            es.get_icohp(bonds, basis="pao", spin="down"),
+            es.get_density(shape=(6, 6, 6), spin="up", window=(-2, 1)),
+            es.get_density(shape=(6, 6, 6)),
+        )
+
+    ref = calc.get_electronic_structure(atoms, **options)
+    cached = calc.get_electronic_structure(atoms, cache_eigenvectors=True, **options)
+    expected = analyses(ref)
+    if magnetic:
+        assert np.isnan(expected[0]).any()
+    else:
+        minimal = ref.get_icohp(bonds)
+
+    def redundant(*args, **kwargs):
+        pytest.fail("A cached analysis should not solve the PAO eigenproblem again")
+
+    monkeypatch.setattr(api, "_solve", redundant)
+    cached.max_matrices = 1
+    for result, target in zip(analyses(cached), expected):
+        np.testing.assert_allclose(result, target, atol=1e-10, rtol=0)
+    if not magnetic:
+        np.testing.assert_allclose(cached.get_icohp(bonds), minimal, atol=1e-10, rtol=0)
+
+
 def test_repeated_mesh_reuses_geometry_and_conjugate_points(monkeypatch):
     """Reuse H₀ and S only for identical coordinates and restore the levels and projections
     for inversion partners (k and −k) in the input k-point order.

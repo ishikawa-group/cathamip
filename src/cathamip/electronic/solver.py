@@ -166,9 +166,12 @@ class BlochBlocks:
         return h
 
 
-def _check_width(n):
-    # Multiply small matrices in one pass. Limit verification workspace to n × 256 for large
-    # matrices.
+def _check_width(a):
+    # Wider products improve CUDA throughput for large single matrices.
+    # Limit the wider complex128 temporaries to 64 MiB apiece.
+    n = a.shape[-1]
+    if a.is_cuda and n >= 2048 and a.numel() == n * n:
+        return max(256, min(1024, 2**22 // n))
     return n if n <= 512 else 256
 
 
@@ -189,7 +192,7 @@ def _checked_eigh(a):
 
     def valid(h, e, u):
         ok = torch.ones(h.shape[:-2], device=h.device, dtype=torch.bool)
-        width = _check_width(n)
+        width = _check_width(h)
         for start in range(0, n, width):
             sl = slice(start, start + width)
             cols = u[..., sl]
@@ -242,7 +245,7 @@ def _errors(h, s, e, c, projector, groups, orthogonal):
         if groups is None
         else e.new_empty((*e.shape[:-1], groups[1], rank))
     )
-    width = _check_width(h.shape[-1])
+    width = _check_width(h)
     for start in range(0, rank, width):
         sl = slice(start, start + width)
         cols = c[..., sl]
@@ -288,6 +291,15 @@ def _cpu_pair(h, s, tau):
     )
 
 
+def _bond_terms(c, bonds, ch, phases):
+    # The reverse block contributes the complex conjugate. On-site blocks
+    # already carry a factor of 1/2 in the packed representation.
+    for left, right, t, block in bonds:
+        product = block[ch].to(c.dtype) @ c[..., right, :]
+        term = (c[..., left, :].conj() * product).sum(-2)
+        yield 2 * (phases[..., t, None] * term).real
+
+
 def _solve(
     h,
     s,
@@ -299,6 +311,7 @@ def _solve(
     phase=None,
     occupations=None,
     vectors=False,
+    coefficients=None,
 ):
     """Group structures and k points on the first axis and channels such as spin on the
     second to share the factors of S. Return PAO coefficients with vectors=True
@@ -319,6 +332,11 @@ def _solve(
     def store(idx, ch, e, c, w):
         rank = e.shape[-1]
         eout[idx, ch, :rank] = e
+        if coefficients is not None:
+            # A LAPACK retry can replace a rejected result with a different
+            # rank. Zero the tail so every discarded column contributes zero.
+            coefficients[idx, ch, :, :rank] = c
+            coefficients[idx, ch, :, rank:] = 0
         if vectors:
             wout[idx, ch, :, :rank] = c
             wout[idx, ch, :, rank:] = float("nan")
@@ -332,13 +350,8 @@ def _solve(
         if bonds is None:
             wout[idx, ch, ..., :rank] = w
             return
-        # The reverse block contributes the complex conjugate. On-site blocks
-        # already carry a factor of 1/2 in the packed representation.
-        phases = phase[idx]
-        for p, (left, right, t, block) in enumerate(bonds):
-            product = block[ch].to(c.dtype) @ c[..., right, :]
-            term = (c[..., left, :].conj() * product).sum(-2)
-            wout[idx, ch, p, :rank] = 2 * (phases[..., t, None] * term).real
+        for p, term in enumerate(_bond_terms(c, bonds, ch, phase[idx])):
+            wout[idx, ch, p, :rank] = term
 
     diagnostics = s.real.new_empty((m, channels, 3))
     retry = torch.ones((m, channels), dtype=torch.bool, device=device)

@@ -12,7 +12,7 @@ from scipy.special import expit
 
 from ..openmx.topology import BASIS, HARTREE_EV
 from . import _cohp, density
-from .solver import BlochBlocks, _gap_mu, _solve
+from .solver import BlochBlocks, _bond_terms, _gap_mu, _solve
 
 KB = 8.617333262145e-5  # eV/K
 
@@ -160,7 +160,7 @@ class ElectronicStructure:
     points), and kspacing is the requested spacing (Å⁻¹). kpoints contains the
     fractional coordinates used, with shape (K, 3), and kweights sums to 1.
     get_fermi_level() gives the Fermi level μ on the absolute energy scale.
-    Eigenvectors are released after each batch of k points.
+    Eigenvectors are released after each batch unless cache_eigenvectors=True.
     """
 
     def __init__(
@@ -183,6 +183,7 @@ class ElectronicStructure:
         projection,
         electrons,
         max_matrices,
+        cache_eigenvectors=False,
     ):
         if (
             not np.isfinite([sigma, temperature, tau, electrons]).all()
@@ -212,6 +213,8 @@ class ElectronicStructure:
         self._radial = radial
         self._valence = np.array([radial[z].charge for z in atoms.numbers])
         self._density_matrix = None
+        self._last_minimal = None
+        self._coefficients = {} if cache_eigenvectors else None
         self._symbols = np.array(atoms.get_chemical_symbols())
         r = prediction.record
         self._model_moments = prediction.moments
@@ -320,27 +323,50 @@ class ElectronicStructure:
                 * self.kweights[:, None, None],
             )
 
-        def solve(ids, real):
-            if matrix is None:
-                ks = torch.as_tensor(points[ids], dtype=torch.float64, device=device)
-                f = None
+        # Cache only the original sampling mesh. Band paths have their own
+        # level cache and can include points outside this mesh.
+        cache_mesh = self._coefficients is not None and kpoints is self.kpoints
+        save = cache_mesh and groups is self._groups
+        reuse = cache_mesh and (
+            minimal is not None or matrix is not None or bonds is not None
+        )
+
+        def solve(batch, real):
+            part = slice(batch.start, batch.stop)
+            ids = point_ids[part]
+            phase = blocks.phase(coordinates[part], real=real)
+            f = batch_weights[part] if matrix is not None else None
+            if reuse:
+                e, c = cached_levels[part], coefficients[part]
+                if minimal is not None:
+                    matrices = blocks.assemble(phase)
+                    w = c
+                elif matrix is not None:
+                    w = (c.conj() * f[..., None, :]) @ c.mT
+                else:
+                    w = e.new_empty((len(ids), channels, len(bonds), blocks.n))
+                    for ch in range(channels):
+                        for p, term in enumerate(
+                            _bond_terms(c[:, ch], bonds, ch, phase)
+                        ):
+                            w[:, ch, p] = term
             else:
-                part = slice(ids.start, ids.stop)
-                ks, f = coordinates[part], batch_weights[part]
-            phase = blocks.phase(ks, real=real)
-            matrices = blocks.assemble(phase)
-            e, w, *_ = _solve(
-                matrices[:, 1:],
-                matrices[:, 0],
-                self.tau,
-                groups=grouped,
-                lowdin=(weights is not None or matrix is not None)
-                and self.projection == "lowdin",
-                occupations=f,
-                bonds=bonds,
-                phase=phase,
-                vectors=minimal is not None,
-            )
+                matrices = blocks.assemble(phase)
+                e, w, *_ = _solve(
+                    matrices[:, 1:],
+                    matrices[:, 0],
+                    self.tau,
+                    groups=grouped,
+                    lowdin=(weights is not None or matrix is not None)
+                    and self.projection == "lowdin",
+                    occupations=f,
+                    bonds=bonds,
+                    phase=phase,
+                    vectors=minimal is not None,
+                    coefficients=coefficients[part] if save else None,
+                )
+                if save:
+                    cached_levels[part] = e
             if minimal is not None:
                 projection.store(ids, matrices[:, 0], e, w)
                 return
@@ -365,16 +391,28 @@ class ElectronicStructure:
             else:
                 limit = 4
         for real in (bool(real_points[0]), not bool(real_points[0])):
-            ids = np.flatnonzero(real_points == real)
-            if not len(ids):
+            point_ids = np.flatnonzero(real_points == real)
+            if not len(point_ids):
                 continue
-            if matrix is not None:
-                # Transfer each group once, then use contiguous views for each batch.
-                coordinates = torch.as_tensor(
-                    points[ids], dtype=torch.float64, device=device
+            # Keep each batch contiguous even when real and complex points
+            # alternate in the input.
+            ids = range(len(point_ids))
+            coordinates = torch.as_tensor(
+                points[point_ids], dtype=torch.float64, device=device
+            )
+            if save:
+                size = (len(ids), channels, blocks.n)
+                cached_levels = coordinates.new_empty(size)
+                coefficients = torch.empty(
+                    (*size, blocks.n),
+                    dtype=torch.float64 if real else torch.complex128,
+                    device=device,
                 )
-                batch_weights = torch.as_tensor(occupied[ids], device=device)
-                ids = range(len(ids))
+                self._coefficients[real] = cached_levels, coefficients
+            elif reuse:
+                cached_levels, coefficients = self._coefficients[real]
+            if matrix is not None:
+                batch_weights = torch.as_tensor(occupied[point_ids], device=device)
             if device.type == "cuda" and auto:
                 _solve_cuda_batches(
                     ids, partial(solve, real=real), device, channels, limit
@@ -671,7 +709,16 @@ class ElectronicStructure:
         if not bonds:
             raise ValueError("Specify at least one pair")
         if basis == "minimal":
-            _, weights = self._bands(self.kpoints, minimal=bonds)
+            # COHP and ICOHP share the unbroadened weights, including across
+            # spin selections. Keep at most one small result on the host.
+            key = (tuple(bonds), self.kpoints.tobytes(), self.kweights.tobytes())
+            if self._last_minimal is not None and self._last_minimal[0] == key:
+                weights = self._last_minimal[1]
+            else:
+                _, weights = self._bands(self.kpoints, minimal=bonds)
+                self._last_minimal = (
+                    (key, weights) if weights.nbytes <= 16 * 2**20 else None
+                )
         else:
             _, weights = self._bands(self.kpoints, bonds=bonds)
         return self._weight_levels(np.moveaxis(weights, 2, 0), spin, occupied)
