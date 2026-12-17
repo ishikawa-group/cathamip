@@ -84,12 +84,9 @@ def test_cuda_batch_budget_and_oom_retry_on_cpu(monkeypatch):
         "empty_cache": None,
     }.items():
         monkeypatch.setattr(torch.cuda, name, lambda *args, value=result: value)
-    for safe, expected in [(True, [1, 8, 4, 2, 2, 2, 2]), (False, [1] * 9)]:
-        sizes.clear()
-        finished.clear()
-        monkeypatch.setattr(structure, "_batched_eigh_safe", lambda safe=safe: safe)
-        structure._solve_cuda_batches(np.arange(9), solve, "cuda", 2)
-        assert sizes == expected and finished == list(range(9))
+    structure._solve_cuda_batches(np.arange(10), solve, "cuda", 2, limit=1024)
+    assert sizes == [1, 8, 4, 2, 2, 2, 2, 1]
+    assert finished == list(range(10))
 
 
 def test_large_bloch_blocks_across_tile_boundary():

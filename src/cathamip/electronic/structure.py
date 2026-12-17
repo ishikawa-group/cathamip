@@ -2,9 +2,7 @@
 in reciprocal lattice units.
 """
 
-import ctypes
-import os
-from functools import cache, partial
+from functools import partial
 
 import numpy as np
 import torch
@@ -17,35 +15,14 @@ from . import density
 from .solver import BlochBlocks, _gap_mu, _solve
 
 KB = 8.617333262145e-5  # eV/K
-_CUDA_MATRIX_LIMIT = 48
 
 
-@cache
-def _batched_eigh_safe():
-    """Check the cuSOLVER library loaded by PyTorch. Diagonalize one matrix at a time if its
-    version is unknown.
-    """
-    if torch.version.hip:
-        return True
-    for major in (11, 12):
-        try:
-            if os.name == "nt":
-                lib = ctypes.WinDLL(f"cusolver64_{major}.dll")
-            else:
-                lib = ctypes.CDLL(f"libcusolver.so.{major}", mode=os.RTLD_NOLOAD)
-            version = []
-            for field in range(3):
-                value = ctypes.c_int()
-                if lib.cusolverGetProperty(field, ctypes.byref(value)):
-                    return False
-                version.append(value.value)
-            return tuple(version) >= (11, 7, 3)
-        except (AttributeError, OSError):
-            continue
-    return False
+def _cuda_matrix_limit(n):
+    # Raise the cap above 48 while a batch of complex128 matrices fits in 16 MiB.
+    return max(48, min(1024, 2**20 // n**2))
 
 
-def _solve_cuda_batches(ids, solve, device, channels, limit=_CUDA_MATRIX_LIMIT):
+def _solve_cuda_batches(ids, solve, device, channels, limit):
     """Estimate batch size from the additional memory for one k point and retry
     unprocessed points after an OOM.
     """
@@ -57,11 +34,7 @@ def _solve_cuda_batches(ids, solve, device, channels, limit=_CUDA_MATRIX_LIMIT):
     solve(ids[:1])
     peak = max(1, torch.cuda.max_memory_allocated(device) - base)
     free, _ = torch.cuda.mem_get_info(device)
-    step = (
-        max(1, min(limit // channels, int(0.8 * free) // peak))
-        if _batched_eigh_safe()
-        else 1
-    )
+    step = max(1, min(limit // channels, int(0.8 * free) // peak))
     ids = ids[1:]
     while len(ids):
         size = min(step, len(ids))
@@ -357,18 +330,19 @@ class ElectronicStructure:
         auto = self.max_matrices == "auto"
         limit = self.max_matrices
         if auto:
-            limit = _CUDA_MATRIX_LIMIT if device.type == "cuda" else 4
-            if matrix is not None:
-                # Amortize assembly and eigensolver overhead for small PAO bases.
-                # Increase the cap only while a batch of complex matrices fits in 4 MiB.
-                limit = max(limit, min(256, 2**18 // blocks.n**2))
+            if device.type == "cuda":
+                limit = _cuda_matrix_limit(blocks.n)
+            elif matrix is not None:
+                # On the CPU, allow up to 4 MiB for small bases.
+                limit = max(4, min(256, 2**18 // blocks.n**2))
+            else:
+                limit = 4
         for real in (bool(real_points[0]), not bool(real_points[0])):
             ids = np.flatnonzero(real_points == real)
             if not len(ids):
                 continue
             if matrix is not None:
-                # Transfer each group once, then use contiguous views, including
-                # when cuSOLVER must diagonalize just one k point at a time.
+                # Transfer each group once, then use contiguous views for each batch.
                 coordinates = torch.as_tensor(
                     points[ids], dtype=torch.float64, device=device
                 )

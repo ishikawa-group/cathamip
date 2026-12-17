@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.0.4] - 2026-12-17
+
+- Speed up CUDA electronic structure calculations for small cells with many k points by diagonalizing up to 1024 matrices at once with any cuSOLVER version.
+
 ## [0.0.3] - 2026-12-17
 
 - Add `get_charges`, `get_density`, `get_bader_charges`, and `write_cube` to `ElectronicStructure` for atomic charges, valence densities of each spin or both spins, and Gaussian cube export.

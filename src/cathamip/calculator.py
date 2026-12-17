@@ -312,8 +312,9 @@ class CatHamIPCalculator(Calculator):
         The Gaussian width sigma and energy window are in eV, and temperature is in K.
         Window bounds are always relative to the Fermi level μ. Use electrons to
         override the neutral valence electron count. max_matrices limits the number
-        of matrices processed at once. The default, "auto", uses available GPU memory
-        or a CPU limit of 4, with larger batches for the density matrix of small
+        of matrices processed at once. On CUDA, the default ("auto") uses available
+        memory and a cap that rises from 48 to 1024 matrices as the basis shrinks.
+        The CPU limit is 4, with larger batches for the density matrix of small
         systems. Directions with overlap eigenvalues at or below the dimensionless
         threshold tau (default 0.01) are discarded. reference can
         be "fermi", "absolute", or an energy origin in eV. projection can be "mulliken"
