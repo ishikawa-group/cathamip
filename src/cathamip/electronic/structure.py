@@ -11,10 +11,21 @@ from ase.spectrum.band_structure import BandStructure
 from scipy.special import expit
 
 from ..openmx.topology import BASIS, HARTREE_EV
-from . import density
+from . import _cohp, density
 from .solver import BlochBlocks, _gap_mu, _solve
 
 KB = 8.617333262145e-5  # eV/K
+
+# OpenMX slots in radial shell order, with components as in density._angular.
+# fmt: off
+_ORBITALS = (
+    "s1", "s2", "s3",
+    "p1x", "p1y", "p1z", "p2x", "p2y", "p2z",
+    "d1z2", "d1x2-y2", "d1xy", "d1xz", "d1yz",
+    "d2z2", "d2x2-y2", "d2xy", "d2xz", "d2yz",
+    "f1z3", "f1xz2", "f1yz2", "f1z(x2-y2)", "f1xyz", "f1x(x2-3y2)", "f1y(3x2-y2)",
+)
+# fmt: on
 
 
 def _cuda_matrix_limit(n):
@@ -218,7 +229,7 @@ class ElectronicStructure:
             r, channels[:1] if identical_spins else channels, device
         )
         # Assign each PAO using the same 26-slot basis table as the model.
-        ell = np.repeat(np.arange(4), [3, 6, 10, 7])
+        ell = np.array(["spdf".index(name[0]) for name in _ORBITALS])
         self._groups = np.concatenate(
             [4 * i + ell[BASIS[z]["slots"]] for i, z in enumerate(r.z)]
         )
@@ -254,13 +265,20 @@ class ElectronicStructure:
         }
 
     @torch.no_grad()
-    def _bands(self, kpoints, groups=None, bonds=None, matrix=None):
+    def _bands(
+        self,
+        kpoints,
+        groups=None,
+        bonds=None,
+        matrix=None,
+        occupations=None,
+        minimal=None,
+    ):
         blocks = self._blocks
         device = blocks.device
         channels = blocks.channels
         # When the real-space matrices are real-valued, eigenpairs at −k are the complex
-        # conjugates of
-        # those at k and have the same real projection weights. Use only exact matches
+        # conjugates of those at k and have the same real projection weights. Use exact matches
         # and inversion partners to avoid rounding or merging nearby explicit points.
         unique = {}
         index = []
@@ -274,7 +292,10 @@ class ElectronicStructure:
             )
         points = np.asarray(list(unique))
         shape = (channels, len(points))
-        levels = np.empty((*shape, blocks.n)) if matrix is None else None
+        if minimal is not None:
+            projection = _cohp.MinimalProjection(self, minimal, points, index)
+        elif matrix is None:
+            levels = np.empty((*shape, blocks.n))
         weights = None
         grouped = None
         if groups is not None:
@@ -287,13 +308,15 @@ class ElectronicStructure:
         if matrix is not None:
             indices = blocks.density_indices()
             scratch = torch.empty_like(matrix)
+            if occupations is None:
+                occupations = self._occupation
             # Inversion partners have the same real-space contribution even
             # when the input k points carry different weights.
             occupied = np.zeros((len(points), channels, blocks.n))
             np.add.at(
                 occupied,
                 index,
-                self._occupation[:channels].transpose(1, 0, 2)
+                occupations[:channels].transpose(1, 0, 2)
                 * self.kweights[:, None, None],
             )
 
@@ -303,7 +326,7 @@ class ElectronicStructure:
                 f = None
             else:
                 part = slice(ids.start, ids.stop)
-                ks, f = coordinates[part], occupations[part]
+                ks, f = coordinates[part], batch_weights[part]
             phase = blocks.phase(ks, real=real)
             matrices = blocks.assemble(phase)
             e, w, *_ = _solve(
@@ -316,7 +339,11 @@ class ElectronicStructure:
                 occupations=f,
                 bonds=bonds,
                 phase=phase,
+                vectors=minimal is not None,
             )
+            if minimal is not None:
+                projection.store(ids, matrices[:, 0], e, w)
+                return
             if matrix is not None:
                 blocks.accumulate_density(matrix, phase, w, indices, scratch)
                 return
@@ -346,7 +373,7 @@ class ElectronicStructure:
                 coordinates = torch.as_tensor(
                     points[ids], dtype=torch.float64, device=device
                 )
-                occupations = torch.as_tensor(occupied[ids], device=device)
+                batch_weights = torch.as_tensor(occupied[ids], device=device)
                 ids = range(len(ids))
             if device.type == "cuda" and auto:
                 _solve_cuda_batches(
@@ -358,6 +385,8 @@ class ElectronicStructure:
                     solve(ids[start : start + step], real)
         if matrix is not None:
             return
+        if minimal is not None:
+            levels, weights = projection.result(self._mu)
         if len(points) < len(kpoints):
             levels = levels[:, index]
             if weights is not None:
@@ -368,21 +397,29 @@ class ElectronicStructure:
                 weights = np.repeat(weights, 2, axis=0)
         return levels, weights
 
-    def get_hamiltonian(self, k=(0.0, 0.0, 0.0)):
-        """Return (H↑, H↓, S) at fractional k (default Γ), each a complex (N, N) matrix.
-
-        H uses the absolute energy scale in hartrees (Ha). S is dimensionless.
-        """
+    def _matrices_at(self, k):
         k = np.asarray(k, dtype=float)
         if k.shape != (3,) or not np.isfinite(k).all():
             raise ValueError("Specify k as three finite fractional coordinates")
         ks = torch.as_tensor(k[None], device=self._blocks.device)
         real = bool((np.remainder(k, 0.5) == 0).all())
+        return self._blocks.at(ks, real=real)
+
+    def get_basis(self):
+        """List (zero-based atom index, symbol, orbital) in PAO matrix order."""
+        return [
+            (i, symbol, _ORBITALS[slot])
+            for i, symbol in enumerate(self._atoms.get_chemical_symbols())
+            for slot in BASIS[self._atoms.numbers[i]]["slots"]
+        ]
+
+    def get_hamiltonian(self, k=(0.0, 0.0, 0.0)):
+        """Return (H↑, H↓, S) at fractional k (default Γ), each a complex (N, N) matrix.
+
+        H uses the absolute energy scale in hartrees (Ha). S is dimensionless.
+        """
         matrices = (
-            self._blocks.at(ks, real=real)[0]
-            .cpu()
-            .numpy()
-            .astype(np.complex128, copy=False)
+            self._matrices_at(k)[0].cpu().numpy().astype(np.complex128, copy=False)
         )
         down = matrices[-1]
         if self.spin_resolved and len(matrices) == 2:
@@ -412,6 +449,35 @@ class ElectronicStructure:
         if spin is not None:
             return levels[self._spin(spin)]
         return levels if self.spin_resolved else np.repeat(levels, 2, axis=0)
+
+    @torch.no_grad()
+    def get_eigenvectors(self, k=(0.0, 0.0, 0.0), spin=None):
+        """Solve at one fractional k (default Γ) and return (energies, vectors).
+
+        Energies use the same origin and units (eV) as get_eigenvalues. Column
+        n holds the complex128 coefficients of level n in the original PAO basis,
+        with C†SC = I for retained levels. Discarded levels and columns are NaN.
+        Shapes are (2, N) and (2, N, N), or (N,) and (N, N) for "up" or "down".
+        """
+        matrices = self._matrices_at(k)
+        h = matrices[:, 1:]
+        if spin is not None:
+            channel = min(self._spin(spin), self._blocks.channels - 1)
+            h = h[:, channel : channel + 1]
+        e, c, *_ = _solve(
+            h,
+            matrices[:, 0],
+            self.tau,
+            lowdin=self.projection == "lowdin",
+            vectors=True,
+        )
+        energies = e[0].cpu().numpy() - self._origin
+        vectors = c[0].cpu().numpy().astype(np.complex128, copy=False)
+        if spin is not None:
+            return energies[0], vectors[0]
+        if len(energies) == 1:
+            return energies.repeat(2, axis=0), vectors.repeat(2, axis=0)
+        return energies, vectors
 
     def _selection(self, indices, elements, orbitals):
         ids = np.arange(len(self._atoms)) if indices is None else np.atleast_1d(indices)
@@ -551,7 +617,18 @@ class ElectronicStructure:
             )
         return choices[shifts[distances.argmin()]]
 
-    def _bond_mass(self, pairs, orbitals, spin, occupied):
+    def _bond_mass(self, pairs, basis, orbitals, spin, occupied):
+        if basis not in ("minimal", "pao"):
+            raise ValueError('basis must be "minimal" or "pao"')
+        mesh = self.kmesh
+        if basis == "minimal" and mesh is None:
+            if len(self.kpoints) != 1 or self.kpoints.any():
+                raise ValueError(
+                    "Minimal COHP requires a Monkhorst–Pack mesh or Γ alone. "
+                    'Use basis="pao" for other explicit k points.'
+                )
+            mesh = (1, 1, 1)
+        angular = (None, None)
         if orbitals is not None:
             if (
                 not isinstance(orbitals, tuple)
@@ -572,10 +649,20 @@ class ElectronicStructure:
         bonds = []
         for pair in pairs:
             edge, reverse = self._bond(pair, images)
+            a, b = angular[::-1] if reverse else angular
+            if basis == "minimal":
+                i, j, t = blocks.i[edge], blocks.j[edge], blocks.shift[edge]
+                shifts = np.asarray(list(images[i, j]))
+                if np.all((shifts - t) % mesh == 0, axis=1).sum() > 1:
+                    raise ValueError(
+                        f"The selected image for pair {pair} coincides with another "
+                        "stored image on this mesh. Use a finer k-point mesh."
+                    )
+                bonds.append((edge, (a, b)))
+                continue
             left, right, values = blocks.block(edge)
             block = values[1:] * HARTREE_EV - self._mu * values[0]
             if orbitals is not None:
-                a, b = angular[::-1] if reverse else angular
                 mask = (self._groups[left, None] % 4 == a) & (
                     self._groups[right] % 4 == b
                 )
@@ -583,10 +670,15 @@ class ElectronicStructure:
             bonds.append((left, right, blocks.image[edge], block))
         if not bonds:
             raise ValueError("Specify at least one pair")
-        _, weights = self._bands(self.kpoints, bonds=bonds)
+        if basis == "minimal":
+            _, weights = self._bands(self.kpoints, minimal=bonds)
+        else:
+            _, weights = self._bands(self.kpoints, bonds=bonds)
         return self._weight_levels(np.moveaxis(weights, 2, 0), spin, occupied)
 
-    def get_cohp(self, pairs, *, orbitals=None, grid=None, spin=None, sigma=None):
+    def get_cohp(
+        self, pairs, *, basis="minimal", orbitals=None, grid=None, spin=None, sigma=None
+    ):
         """Return energy (eV) and crystal orbital Hamilton populations (COHP, eV/eV)
         with shapes (G,) and (P, G). Each level contributes its bond energy in eV
         times the Gaussian density in states/eV. The grid and reference follow get_pdos.
@@ -596,25 +688,36 @@ class ElectronicStructure:
         stored image. A tie or a missing block raises ValueError. Each bond includes
         both directions. The on-site term (i, i, (0, 0, 0)) is counted once.
         Use orbitals=("d", "p") to select d on i and p on j, or omit orbitals for
-        all PAOs. Both spins are summed unless spin is "up" or "down".
+        all orbitals. Both spins are summed unless spin is "up" or "down".
 
-        Use the nonorthogonal PAO eigenvectors regardless of projection, including
-        after basis reduction. CatHamIP training removes a shift of the energy
-        origin proportional to S. The bond weights use H − μS with the absolute
-        Fermi level μ because this combination is invariant to that shift. Values
-        are therefore not directly comparable with LOBSTER's convention.
+        With basis="minimal", count the occupied neutral-atom shells in the
+        pseudopotential for each angular momentum, adding the lowest empty p
+        shell of Li, Be, and Cd and the lowest empty d shell of Pr–Ho as in the
+        LOBSTER standard basis, and the empty 5d shell of Ba. L selects that
+        many leading radial PAOs with all magnetic components. At each k and
+        spin, project
+        every retained PAO eigenvector c and symmetrically orthogonalize within
+        this basis using b = (L† S L)^(-1/2) L† S c. Form the Hamiltonian
+        H̃(k) = Σ_n (ε_n − μ) b_n b_n† with the absolute Fermi level μ.
+        On a Monkhorst–Pack mesh or at Γ alone, the block for image T is
+        H̃_AB(T) = Σ_k w_k Re[exp(−2πik·T) H̃_AB(k)]. Each bond contributes
+        2 Re[exp(2πik·T) b_An† H̃_AB(T) b_Bn] per level, with factor 1 on site.
+
+        With basis="pao", use the original nonorthogonal coefficients c and
+        the real-space blocks of H − μS. Both choices are independent of the
+        projection used for the PDOS.
         """
-        mass, levels = self._bond_mass(pairs, orbitals, spin, occupied=False)
+        mass, levels = self._bond_mass(pairs, basis, orbitals, spin, occupied=False)
         return self._dos(mass, levels, grid, sigma)
 
-    def get_icohp(self, pairs, *, orbitals=None, spin=None):
+    def get_icohp(self, pairs, *, basis="minimal", orbitals=None, spin=None):
         """Return integrated COHP (eV per bond) as an array of shape (P,).
 
-        Use the same pairs, orbitals, spins, and H − μS as get_cohp. Sum the
+        Use the same pairs, basis, orbitals, and spins as get_cohp. Sum the
         discrete levels with k-point weights and Fermi–Dirac occupations before
         any broadening.
         """
-        mass, _ = self._bond_mass(pairs, orbitals, spin, occupied=True)
+        mass, _ = self._bond_mass(pairs, basis, orbitals, spin, occupied=True)
         return mass.reshape(len(mass), -1).sum(axis=1)
 
     def _d_moments(self, indices, elements, spin, window):
@@ -703,11 +806,17 @@ class ElectronicStructure:
         return self._valence - (pop[0] + pop[-1])
 
     @torch.no_grad()
-    def _density(self, spacing, shape, spin):
-        shape = density.grid_shape(self._atoms.cell, spacing, shape)
+    def _packed_density(self, spin, window=None):
         channel = None if spin is None else self._spin(spin)
         blocks = self._blocks
-        if self._density_matrix is None:
+        p = self._density_matrix
+        if window is not None:
+            lo, hi = _window(window)
+            rel = self._levels - self._mu
+            keep = (lo <= rel) & (rel <= hi)
+            p = torch.zeros_like(blocks.packed[1:])
+            self._bands(self.kpoints, matrix=p, occupations=keep)
+        elif p is None:
             p = torch.zeros_like(blocks.packed[1:])
             self._bands(self.kpoints, matrix=p)
             # Packed S has half-weight on site and one copy of each bond.
@@ -717,21 +826,61 @@ class ElectronicStructure:
                     "The density matrix trace Tr[PS] differs from the electron count"
                 )
             self._density_matrix = p
-        p = self._density_matrix
         # A single solved channel represents both spins.
         up, down = p[0], p[-1]
-        matrix = up + down if channel is None else (up, down)[channel]
-        return density.evaluate(self._atoms, self._radial, blocks, matrix, shape)
+        return up + down if channel is None else (up, down)[channel]
 
-    def get_density(self, spacing=density.DEFAULT_SPACING, *, shape=None, spin=None):
+    def get_density_matrix(self, spin=None):
+        """Return real PAO density blocks P (electrons) in get_delta_h order.
+
+        For PAOs a on i and b on j, P_ab(T) is the sum over k and n of
+        w_k f_kn Re[C_an(k)* C_bn(k) exp(2πi k·T)]. Select "up" or "down"
+        for one OpenMX .scfout DM channel, or sum both spins by default.
+        With φ_aR in cell R, ρ(r) = Σ_{abRT} P_ab(T) φ_aR(r) φ_b,R+T(r)
+        and N = Σ_{abT} P_ab(T) S_ab(T) per cell.
+
+        The dict stores i, j, cell_shift T for j, blocks, and unit. Both sums
+        include the reverse P_ji(−T) = P_ij(T).T for each stored pair except
+        the on-site block (i, i, 0), which is counted once.
+        """
+        blocks = self._blocks
+        # Only packed H and S have half-weight on site. P already has full weight.
+        p = self._packed_density(spin).cpu().numpy()
+        counts = np.diff(blocks.offset)
+        values = [
+            p[start : start + nr * nc].reshape(nr, nc).copy()
+            for start, nr, nc in zip(blocks.starts, counts[blocks.i], counts[blocks.j])
+        ]
+        return {
+            "i": blocks.i.copy(),
+            "j": blocks.j.copy(),
+            "cell_shift": blocks.shift.copy(),
+            "blocks": values,
+            "unit": "electrons",
+        }
+
+    @torch.no_grad()
+    def _density(self, spacing, shape, spin, window=None):
+        shape = density.grid_shape(self._atoms.cell, spacing, shape)
+        matrix = self._packed_density(spin, window)
+        return density.evaluate(self._atoms, self._radial, self._blocks, matrix, shape)
+
+    def get_density(
+        self, spacing=density.DEFAULT_SPACING, *, shape=None, spin=None, window=None
+    ):
         """Return the valence electron density (e/Å³) on the cell grid.
 
         The cell includes any added vacuum. Grid point (i, j, k) of shape
         (n1, n2, n3) is at fractional coordinates (i/n1, j/n2, k/n3).
         An explicit shape overrides the maximum spacing (Å) along each cell
         vector. Sum both spins by default or select "up" or "down".
+
+        By default, use Fermi–Dirac occupations. With window=(lower, upper)
+        in eV relative to μ, count each level in the inclusive interval at
+        full weight regardless of occupation. The integral gives the
+        k-weighted number of selected states.
         """
-        return self._density(spacing, shape, spin).cpu().numpy()
+        return self._density(spacing, shape, spin, window).cpu().numpy()
 
     def get_bader_charges(
         self, spacing=density.BADER_SPACING, *, shape=None, reference="core"
@@ -757,10 +906,19 @@ class ElectronicStructure:
         return self._valence - counts
 
     def write_cube(
-        self, path, *, spacing=density.DEFAULT_SPACING, shape=None, spin=None
+        self,
+        path,
+        *,
+        spacing=density.DEFAULT_SPACING,
+        shape=None,
+        spin=None,
+        window=None,
     ):
-        """Write get_density to a Gaussian cube in e/bohr³ with origin (0, 0, 0)."""
-        rho = self.get_density(spacing, shape=shape, spin=spin)
+        """Write get_density to a Gaussian cube in e/bohr³ with origin (0, 0, 0).
+
+        An optional window selects full-weight levels in eV relative to μ.
+        """
+        rho = self.get_density(spacing, shape=shape, spin=spin, window=window)
         density.write_cube(path, self._atoms, rho, self._valence)
 
     def get_band_gap(self):
@@ -859,6 +1017,7 @@ class ElectronicStructure:
         self,
         pairs,
         *,
+        basis="minimal",
         orbitals=None,
         ax=None,
         grid=None,
@@ -870,7 +1029,7 @@ class ElectronicStructure:
         ax = _axes(ax)
         pairs = list(pairs)
         energy, cohp = self.get_cohp(
-            pairs, orbitals=orbitals, grid=grid, spin=spin, sigma=sigma
+            pairs, basis=basis, orbitals=orbitals, grid=grid, spin=spin, sigma=sigma
         )
         for pair, line in zip(pairs, cohp):
             ax.plot(energy, -line, **({"label": str(pair)} | style))

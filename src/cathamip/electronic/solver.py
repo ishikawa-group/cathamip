@@ -289,16 +289,25 @@ def _cpu_pair(h, s, tau):
 
 
 def _solve(
-    h, s, tau, *, groups=None, lowdin=False, bonds=None, phase=None, occupations=None
+    h,
+    s,
+    tau,
+    *,
+    groups=None,
+    lowdin=False,
+    bonds=None,
+    phase=None,
+    occupations=None,
+    vectors=False,
 ):
     """Group structures and k points on the first axis and channels such as spin on the
-    second to share the factors of S. With k-weighted occupations, return the
-    occupied PAO products for each k point and channel in place of level weights.
+    second to share the factors of S. Return PAO coefficients with vectors=True
+    or their products with k-weighted occupations in place of level weights.
     """
     m, channels, n = h.shape[:3]
     device = h.device
     eout = s.real.new_full((m, channels, n), float("nan"))
-    if occupations is not None:
+    if vectors or occupations is not None:
         wout = torch.empty_like(h)
     elif bonds is not None:
         wout = s.real.new_zeros((m, channels, len(bonds), n))
@@ -310,6 +319,10 @@ def _solve(
     def store(idx, ch, e, c, w):
         rank = e.shape[-1]
         eout[idx, ch, :rank] = e
+        if vectors:
+            wout[idx, ch, :, :rank] = c
+            wout[idx, ch, :, rank:] = float("nan")
+            return
         if occupations is not None:
             # A LAPACK retry overwrites the failed row of weighted c_i* c_j
             # before the Fourier sum.
@@ -438,4 +451,7 @@ def _gap_mu(levels, valid, weights, electrons, kt):
         )
 
     margin = max(2.0, 64 * kt)
-    return brentq(residual, levels.min() - margin, levels.max() + margin, xtol=1e-12)
+    retained = levels[valid]
+    return brentq(
+        residual, retained.min() - margin, retained.max() + margin, xtol=1e-12
+    )

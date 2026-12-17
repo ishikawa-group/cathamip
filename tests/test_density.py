@@ -50,6 +50,53 @@ def test_periodic_density_and_cube(calc, tmp_path, monkeypatch):
     )
 
 
+def test_density_matrix_order_and_populations(calc):
+    atoms = molecule("H2O")
+    atoms.set_cell([12, 4, 12])
+    atoms.pbc = (False, True, False)
+    atoms.center()
+    es = calc.get_electronic_structure(
+        atoms, kpts=[[0, 0, 0], [0, 0.27, 0]], kweights=[1, 3]
+    )
+    dm = es.get_density_matrix()
+    delta = calc.get_delta_h(atoms)
+    assert dm["unit"] == "electrons"
+    for key in ("i", "j", "cell_shift"):
+        np.testing.assert_array_equal(dm[key], delta[key])
+    overlap = calc._electronic_geometry.overlap
+    pop = np.zeros(len(atoms))
+    start = 0
+    for i, j, t, p, h in zip(
+        dm["i"], dm["j"], dm["cell_shift"], dm["blocks"], delta["blocks"], strict=True
+    ):
+        assert p.shape == h.shape and np.isrealobj(p)
+        value = p.ravel() @ overlap[start : start + p.size]
+        start += p.size
+        pop[i] += value
+        if i != j or t.any():
+            pop[j] += value
+    assert pop.sum() == pytest.approx(es.electrons, abs=1e-10)
+    np.testing.assert_allclose([6, 1, 1] - pop, es.get_charges(), atol=1e-10)
+
+
+def test_density_window(calc, tmp_path):
+    atoms = molecule("H2")
+    atoms.center(vacuum=3.5)
+    es = calc.get_electronic_structure(atoms, reference="absolute")
+    levels = es.get_eigenvalues("up")[0] - es.get_fermi_level()
+    occupied = es.get_density(window=(levels[0], 0))
+    assert es._density_matrix is None
+    np.testing.assert_allclose(occupied, es.get_density(), atol=1e-12)
+    assert occupied.mean() * atoms.get_volume() == pytest.approx(2, abs=1e-5)
+    cached = es._density_matrix
+    # Include the first empty level at the upper bound with full spin-up weight.
+    path = tmp_path / "empty.cube"
+    es.write_cube(path, window=(0, levels[1]), spin="up")
+    assert es._density_matrix is cached
+    rho, cell, _ = density.read_cube(path)
+    assert rho.mean() * np.linalg.det(cell) == pytest.approx(1, abs=1e-5)
+
+
 def test_batched_density_matrix_and_retry(calc, monkeypatch):
     # This mesh has both spin channels, real and complex points, and several
     # ranks after overlap reduction. Compare every packed element of P.

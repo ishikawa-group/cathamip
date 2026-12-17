@@ -31,6 +31,8 @@ ax = es.plot_band_structure(bands)
 
 To reproduce the sampling of an SCF calculation, pass fractional coordinates in `kpts` and relative weights in the same order in `kweights`. For example, `kpts=[[0, 0, 0], [0.5, 0, 0]], kweights=[1, 3]` normalizes `es.kweights` to `[0.25, 0.75]`. Use double brackets even for one point, as in `kpts=[[0.5, 0, 0]]`.
 
+`get_cohp`, `get_icohp`, and `plot_cohp` use `basis="minimal"` by default. All eigenstates are projected onto a symmetrically orthogonalized minimal PAO basis, and the Hamiltonian block of each bond is obtained by a Fourier transform over the Monkhorst–Pack mesh. Use `basis="pao"` for the full PAO basis, which also accepts individual k points.
+
 | Crystal | Fermi level $`\mu`$ (eV) | d-band center relative to $`\mu`$ (eV) | Band gap (eV) | Mulliken magnetic moment ($`\mu_{\mathrm{B}}`$/atom) |
 |---|---:|---:|---:|---:|
 | Pt (fcc) | −1.58516 | −2.51238 | 0 | 0 |

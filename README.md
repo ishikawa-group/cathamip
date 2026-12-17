@@ -5,7 +5,7 @@
 
 CatHamIP (**Cat**alysis **Ham**iltonian **I**nteratomic **P**otential) is a machine-learning model that combines an interatomic potential and an electronic Hamiltonian for heterogeneous catalysis.
 
-From an atomic structure, CatHamIP predicts energy, forces, stress, and spin-polarized electronic Hamiltonians in a single calculation. The Hamiltonians can be used to calculate the density of states, d-band centers, band structures, magnetic moments, atomic charges (Mulliken, Löwdin, and Bader), and valence electron densities.
+From an atomic structure, CatHamIP predicts energy, forces, stress, and spin-polarized electronic Hamiltonians in a single calculation. The Hamiltonians can be used to calculate the density of states, d-band centers, band structures, magnetic moments, crystal orbital Hamilton populations (COHP) of atom pairs, atomic charges (Mulliken, Löwdin, and Bader), and valence electron densities. Eigenvectors and density matrices in the pseudoatomic orbital (PAO) basis are also available.
 
 ## Installation
 

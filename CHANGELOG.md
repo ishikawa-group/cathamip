@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.5] - 2026-12-17
+
+- Add `get_eigenvectors`, `get_basis`, and `get_density_matrix` to `ElectronicStructure` for eigenvectors at one k point, the PAO order of matrix rows, and real-space density matrix blocks.
+- Add `window` to `get_density` and `write_cube` for the density of levels in an energy range relative to the Fermi level.
+- Add `basis="minimal"`, now the default, to `get_cohp`, `get_icohp`, and `plot_cohp`. It projects all eigenstates onto a symmetrically orthogonalized minimal PAO basis. Use `basis="pao"` for the previous method.
+- Determine the Fermi level only from levels retained after basis reduction, so that a uniform shift of the energy origin shifts it by the same amount.
+
 ## [0.0.4] - 2026-12-17
 
 - Speed up CUDA electronic structure calculations for small cells with many k points by diagonalizing up to 1024 matrices at once with any cuSOLVER version.

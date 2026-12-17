@@ -8,13 +8,14 @@ import numpy as np
 import pytest
 import torch
 from ase import Atoms
-from ase.build import bulk
+from ase.build import bulk, molecule
 from ase.calculators.calculator import PropertyNotImplementedError
 
 import cathamip
 from cathamip import CatHamIPCalculator
+from cathamip.electronic import _cohp
 from cathamip.electronic import structure as api
-from cathamip.openmx.topology import RESOURCES
+from cathamip.openmx.topology import HARTREE_EV, RESOURCES
 
 requires_pretrained = pytest.mark.skipif(
     not (RESOURCES / "cathamip_pbe_v1_pretrained.pt").is_file(),
@@ -129,11 +130,38 @@ def test_pretrained_h_and_spin_degeneracy(monkeypatch):
     up, down, _ = es.get_hamiltonian()
     np.testing.assert_array_equal(up, down)
     np.testing.assert_array_equal(*es.get_eigenvalues())
+    energies, vectors = es.get_eigenvectors()
+    np.testing.assert_allclose(energies, es.get_eigenvalues()[:, 0])
+    np.testing.assert_array_equal(*vectors)
     np.testing.assert_array_equal(es.get_magnetic_moments(), 0)
     grid = np.linspace(-15, 10, 101)
     np.testing.assert_allclose(
         es.get_dos(grid)[1], es.get_pdos(elements=["H"], grid=grid)[1], atol=1e-10
     )
+
+
+def test_eigenvectors_and_basis(calc):
+    es = calc.get_electronic_structure(molecule("H2"))
+    assert es.get_basis() == [
+        (i, "H", name) for i in range(2) for name in ("s1", "s2", "p1x", "p1y", "p1z")
+    ]
+    energies, vectors = es.get_eigenvectors()
+    np.testing.assert_allclose(energies, es.get_eigenvalues()[:, 0], atol=1e-10)
+    assert vectors.shape == (2, 10, 10) and vectors.dtype == np.complex128
+    assert np.isnan(energies[:, -1]).all() and np.isnan(vectors[:, :, -1]).all()
+    c = vectors[0, :, :-1]
+    s = es.get_hamiltonian()[2]
+    np.testing.assert_allclose(c.conj().T @ s @ c, np.eye(9), atol=1e-10)
+
+    # Check the full residual at an off-mesh point with no basis reduction.
+    atoms = bulk("Fe", "bcc", a=2.87)
+    es = calc.get_electronic_structure(atoms, kpts=(1, 1, 1), tau=0)
+    k = (0.19, -0.31, 0.11)
+    _, h, s = es.get_hamiltonian(k)
+    e, c = es.get_eigenvectors(k, spin="down")
+    absolute = (e + es.get_fermi_level()) / HARTREE_EV
+    np.testing.assert_allclose(h @ c, (s @ c) * absolute, atol=1e-10, rtol=0)
+    np.testing.assert_allclose(c.conj().T @ s @ c, np.eye(len(e)), atol=1e-10)
 
 
 def test_sampling_path_and_plots(calc, monkeypatch):
@@ -186,6 +214,29 @@ def test_pdos_selection_per_element(calc):
     plt.close(fig)
 
 
+def test_reduced_basis_energy_shift(calc, monkeypatch):
+    atoms = Atoms("H2", positions=[[0, 0, 0], [0, 0, 0.73]])
+    es = calc.get_electronic_structure(atoms)
+    assert np.isfinite(es.get_eigenvalues()[0, 0]).sum() == 9
+    record = calc._electronic_geometry
+    h0 = record.h0
+
+    def observables(es, shift):
+        return [
+            es.get_fermi_level() - shift,
+            es.get_icohp([(0, 1)], basis="pao")[0],
+            es.get_icohp([(0, 1)])[0],
+        ]
+
+    reference = observables(es, 0)
+    for shift in (10, 20):
+        # Shift the full Hamiltonian by cS, including the on-site blocks.
+        monkeypatch.setattr(record, "h0", h0 + shift * record.overlap / api.HARTREE_EV)
+        shifted = calc.get_electronic_structure(atoms)
+        result = observables(shifted, shift)
+        np.testing.assert_allclose(result, reference, atol=1e-9, rtol=0)
+
+
 def test_icohp_sum_rule(calc):
     atoms = bulk("Fe", "bcc", a=2.87)
     k = np.array([0.19, -0.31, 0.11])
@@ -198,7 +249,7 @@ def test_icohp_sum_rule(calc):
     )
     geom = calc._electronic_geometry
     # The first block is the on-site term. Each remaining block represents one bond.
-    onsite, *bonds = es.get_icohp(zip(geom.i, geom.j, geom.shift))
+    onsite, *bonds = es.get_icohp(zip(geom.i, geom.j, geom.shift), basis="pao")
     levels = es.get_eigenvalues() - es.get_fermi_level()
     expected = np.nansum(es._occupation * es.kweights[:, None] * levels)
     assert onsite + sum(bonds) == pytest.approx(expected, abs=1e-9)
@@ -213,12 +264,101 @@ def test_cohp_pair_reversal(calc):
     )
     es = calc.get_electronic_structure(atoms, kpts=(3, 1, 1), projection="lowdin")
     forward, reverse = [(0, 1, (-1, 0, 0))], [(1, 0, (1, 0, 0))]
-    _, a = es.get_cohp(forward, orbitals=("s", "p"))
-    _, b = es.get_cohp(reverse, orbitals=("p", "s"))
+    _, a = es.get_cohp(forward, basis="pao", orbitals=("s", "p"))
+    _, b = es.get_cohp(reverse, basis="pao", orbitals=("p", "s"))
     assert a.any()
     np.testing.assert_array_equal(a, b)
-    first, second = es.get_icohp(forward + reverse)
+    first, second = es.get_icohp(forward + reverse, basis="pao")
     assert first == second
+
+
+def test_minimal_shells():
+    counts = {z: _cohp._minimal_counts(z) for z in api.BASIS}
+    assert all(counts.values())
+    assert counts[1] == {0: 1}
+    assert counts[8] == {0: 1, 1: 1}
+    assert counts[28] == counts[40] == {0: 2, 1: 1, 2: 1}
+    assert counts[56] == {0: 2, 1: 1, 2: 1}
+    assert counts[78] == {0: 1, 1: 1, 2: 1}
+    assert counts[4] == {0: 1, 1: 1} and counts[48] == {0: 1, 1: 1, 2: 1}
+    assert counts[59] == {0: 2, 1: 1, 2: 1, 3: 1}
+
+
+def _minimal_matrices(es, rows):
+    """Independently solve in NumPy and form the projected H and density at each k."""
+    for k, wk in zip(es.kpoints, es.kweights):
+        up, down, s = es.get_hamiltonian(k)
+        v, u = np.linalg.eigh(s)
+        x = u[:, v > es.tau] / np.sqrt(v[v > es.tau])
+        w, q = np.linalg.eigh(s[np.ix_(rows, rows)])
+        project = (q / np.sqrt(w)) @ q.conj().T @ s[rows]
+        for h in (up, down):
+            e, y = np.linalg.eigh(x.conj().T @ h @ x)
+            e = e * HARTREE_EV - es.get_fermi_level()
+            b = project @ x @ y
+            f = 1 / (1 + np.exp(np.clip(e / (api.KB * es.temperature), -700, 700)))
+            yield k, wk, (b * e) @ b.conj().T, (b * f) @ b.conj().T
+
+
+def test_minimal_hydrogen(calc):
+    es = calc.get_electronic_structure(molecule("H2"), kpts=[[0, 0, 0]])
+    pairs = [(0, 1), (0, 0, (0, 0, 0))]
+    expected = np.zeros(2)
+    for _, _, h, p in _minimal_matrices(es, [0, 5]):
+        expected += np.real([2 * h[0, 1] * p[1, 0], h[0, 0] * p[0, 0]])
+    np.testing.assert_allclose(es.get_icohp(pairs), expected, atol=1e-10, rtol=0)
+    np.testing.assert_array_equal(es.get_icohp(pairs, orbitals=("p", "s")), 0)
+
+
+def test_minimal_periodic_bonds(calc, monkeypatch):
+    # Exactly three stored C–O images span the three translation classes.
+    atoms = Atoms(
+        "CO",
+        positions=[[0, 0, 0], [1.16, 0, 0]],
+        cell=[3.9, 16, 16],
+        pbc=(True, False, False),
+    )
+    es = calc.get_electronic_structure(
+        atoms, kpts=(3, 1, 1), max_matrices=1, projection="lowdin"
+    )
+    pairs = [(0, 1, (t, 0, 0)) for t in (-1, 0, 1)]
+    weights = es.get_icohp(pairs)
+    expected = 0
+    image = 0
+    matrices = list(_minimal_matrices(es, [0, 2, 3, 4, 13, 15, 16, 17]))
+    for spin in (0, 1):
+        ht = pt = 0
+        for k, wk, h, p in matrices[spin::2]:
+            expected += wk * 2 * np.trace(h[:4, 4:] @ p[4:, :4]).real
+            phase = np.exp(-2j * np.pi * k[0])  # T = (-1, 0, 0)
+            ht += wk * (phase.conj() * h[:4, 4:]).real
+            pt += wk * (phase * p[4:, :4]).real
+        image += 2 * np.trace(ht @ pt)
+    assert weights.sum() == pytest.approx(expected, abs=1e-9)
+    assert weights[0] == pytest.approx(image, abs=1e-9)
+    reverse = [(1, 0, (-t, 0, 0)) for t in (-1, 0, 1)]
+    np.testing.assert_allclose(es.get_icohp(reverse), weights, atol=1e-10)
+    np.testing.assert_allclose(
+        es.get_icohp(reverse, orbitals=("s", "p")),
+        es.get_icohp(pairs, orbitals=("p", "s")),
+        atol=1e-10,
+    )
+    np.testing.assert_allclose(
+        es.get_icohp(pairs, spin="up") + es.get_icohp(pairs, spin="down"),
+        weights,
+        atol=1e-10,
+    )
+    parts = sum(es.get_icohp(pairs, orbitals=(a, b)) for a in "sp" for b in "sp")
+    np.testing.assert_allclose(parts, weights, atol=1e-10)
+    monkeypatch.setattr(es, "_dos", lambda mass, *args: mass)
+    mass = es.get_cohp(pairs)
+    np.testing.assert_allclose(
+        (mass * es._occupation).sum((1, 2, 3)), weights, atol=1e-10
+    )
+    with pytest.raises(ValueError, match="finer"):
+        calc.get_electronic_structure(atoms, kpts=(2, 1, 1)).get_icohp(reverse)
+    with pytest.raises(ValueError, match="pao"):
+        calc.get_electronic_structure(atoms, kpts=es.kpoints).get_cohp(pairs)
 
 
 def test_repeated_mesh_reuses_geometry_and_conjugate_points(monkeypatch):
