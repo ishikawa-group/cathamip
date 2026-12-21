@@ -12,6 +12,7 @@ from ase.calculators.calculator import (
     all_changes,
 )
 
+from .model.fast import compile_inference
 from .model.network import Graph, HamiltonianPairs, JointModel
 from .model.spin import SpinModel, resolve_moment_gate
 from .openmx.topology import (
@@ -110,6 +111,7 @@ class CatHamIPCalculator(Calculator):
         d3_three_body=False,
         d3_cutoff=14.0,
         moment_gate=None,
+        compile_model=False,
         **kwargs,
     ):
         """Load a registered model (default "cathamip_pbe_v1_ft") or a weights file.
@@ -123,6 +125,8 @@ class CatHamIPCalculator(Calculator):
         enables the three-body term (default False). d3_cutoff defaults to 14.0 Å.
         moment_gate selects the gate for atomic magnetic moments ("hard" or "sigmoid").
         It defaults to CATHAMIP_MOMENT_GATE if set, or "hard" otherwise.
+        Set compile_model=True to compile the shared layers and edge rotations
+        with torch.compile. The first call incurs compilation overhead.
         ASE Calculator arguments such as label and directory pass through directly.
         """
         # ASE silently stores unknown keywords in parameters. Allow only its own
@@ -212,6 +216,10 @@ class CatHamIPCalculator(Calculator):
         }
         self.device = torch.device(device)
         self.model.to(self.device).eval().requires_grad_(False)
+        compile_inference(
+            self.spin_model if self.spin_model is not None else self.model,
+            compile_model,
+        )
 
         self.d3 = None
         if dispersion and "energy" in self.implemented_properties:
@@ -273,8 +281,10 @@ class CatHamIPCalculator(Calculator):
                 result[key] = array
             else:
                 i, j, sh = meta
-                mask = orbital_mask(atoms.numbers)
-                blocks = [a[np.ix_(mask[b], mask[c])] for a, b, c in zip(array, i, j)]
+                # Reuse each atom's orbital indices across its pair blocks.
+                slots = [np.flatnonzero(row) for row in orbital_mask(atoms.numbers)]
+                rows = [s[:, None] for s in slots]
+                blocks = [a[rows[b], slots[c]] for a, b, c in zip(array, i, j)]
                 result[key] = {
                     "i": i,
                     "j": j,

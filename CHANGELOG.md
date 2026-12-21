@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.7] - 2026-12-22
+
+- Speed up energy, force, stress, and Hamiltonian predictions by evaluating spherical harmonics for all degrees together and placing the required rotation coefficients directly in the edge frame.
+- Use ASE's neighbor tree for fully periodic structures with at least 32 atoms and reuse orbital indices when extracting Hamiltonian blocks.
+- Add `compile_model` to `CatHamIPCalculator` and `CatHamIPTorchSim`. It defaults to `False`. Set it to `True` to compile the shared layers and edge rotations for repeated calculations.
+- Select stress components with an index tensor stored on the model device, avoiding a host-to-device copy in each stress prediction.
+
 ## [0.0.6] - 2026-12-17
 
 - Speed up `get_electronic_structure` for new structures by finding atom pairs with ASE's neighbor tree and by sharing compiled CUDA kernels for the OpenMX integrals across element pairs.

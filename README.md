@@ -62,6 +62,12 @@ result = model(state)
 print(result["energy"], result["forces"], result["stress"])
 ```
 
+## Compiled inference
+
+For repeated calculations, pass `compile_model=True` to `CatHamIPCalculator` or `CatHamIPTorchSim`. Both default to `False`. For example, use `CatHamIPCalculator(device="cuda", mode="efs", compile_model=True)` for a relaxation.
+
+PyTorch compiles the edge rotations and shared layers on first use. Reuse the same calculator or model across steps to amortize this cost. The number of atoms and edges can change between calls. A calculation that requires energy derivatives and a Hamiltonian-only calculation can trigger separate compilations.
+
 ## Data availability
 
 The CatHamIP dataset is hosted on [Hugging Face](https://huggingface.co/datasets/ishikawa-group/cathamip-data).

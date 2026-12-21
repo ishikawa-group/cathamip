@@ -53,6 +53,9 @@ class EnergyReadout(nn.Module):
         )
         self.register_buffer("e0", torch.zeros(119, dtype=torch.float64))
         self.register_buffer("scale", torch.tensor(1.0, dtype=torch.float64))
+        self.register_buffer(
+            "voigt", torch.tensor([0, 4, 8, 5, 2, 1]), persistent=False
+        )
 
     def radial_mlps(self):
         return [self.degree.radial] + [block.conv_1.radial for block in self.layers]
@@ -105,7 +108,7 @@ class EnergyReadout(nn.Module):
             if strain is not None:
                 grad = derivatives[-1] if derivatives[-1] is not None else strain * 0
                 stress = grad / g.volume[:, None, None]
-                result["stress"] = stress[:, [0, 1, 2, 1, 0, 0], [0, 1, 2, 2, 2, 1]]
+                result["stress"] = stress.flatten(1).index_select(1, self.voigt)
         return result
 
 

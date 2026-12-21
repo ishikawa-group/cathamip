@@ -29,28 +29,37 @@ def _ordered(i, j, shift):
 
 
 def pairs(z, pos, cell, pbc, cutoff=None):
-    if cutoff is None:
-        cutoff = _radii(z)
     pbc = np.broadcast_to(pbc, (3,))
     cell, pos = np.asarray(cell), np.asarray(pos)
+    if cutoff is None:
+        cutoff = _radii(z)
+    elif np.isscalar(cutoff) and len(z) >= 32 and pbc.all():
+        # A uniform distance cutoff corresponds to equal atomic radii.
+        # Expand the half list before sorting to preserve the directed graph.
+        radii = np.full(len(z), cutoff / 2)
+        i, j, shift = _tree_neighbors(radii, pos, cell, pbc)
+        return _ordered(np.r_[i, j], np.r_[j, i], np.vstack((shift, -shift)))
     return _ordered(
         *primitive_neighbor_list("ijS", pbc, cell, pos, cutoff, self_interaction=False)
     )
 
 
-def _tree_pairs(z, pos, cell, pbc):
+def _tree_neighbors(radii, pos, cell, pbc):
     """Find one direction per pair without padding bins to the densest bin."""
-    radii = _radii(z)
     # ASE's tree wraps positions. Include a small skin, then apply the strict
     # cutoff in the original coordinates, as in primitive_neighbor_list.
     neighbors = PrimitiveNeighborList(radii, skin=1e-8, self_interaction=False)
     neighbors.update(np.broadcast_to(pbc, (3,)), cell, pos)
-    indices, images = zip(*(neighbors.get_neighbors(i) for i in range(len(z))))
-    i = np.repeat(np.arange(len(z)), list(map(len, indices)))
+    indices, images = zip(*(neighbors.get_neighbors(i) for i in range(len(radii))))
+    i = np.repeat(np.arange(len(radii)), list(map(len, indices)))
     j, shift = np.concatenate(indices), np.concatenate(images)
     delta = pos[j] - pos[i] + shift @ cell
     keep = np.sqrt((delta * delta).sum(axis=1)) < radii[i] + radii[j]
-    i, j, shift = i[keep], j[keep], shift[keep]
+    return i[keep], j[keep], shift[keep]
+
+
+def _tree_pairs(z, pos, cell, pbc):
+    i, j, shift = _tree_neighbors(_radii(z), pos, cell, pbc)
     # The first directed edge in OpenMX order has i < j or, for periodic
     # self-images, a negative first nonzero translation component.
     tx, ty, tz = shift.T

@@ -4,6 +4,7 @@ weights.
 
 import numpy as np
 import pytest
+import torch
 from ase import Atoms
 from ase.build import bulk
 from scipy.spatial.transform import Rotation
@@ -90,3 +91,46 @@ def test_isolated_molecule_in_large_box(calc):
     periodic, periodic_forces = energy_forces(calc, atoms)
     assert periodic == pytest.approx(energy, abs=1e-6)
     np.testing.assert_allclose(periodic_forces, forces, atol=2e-6, rtol=0)
+
+
+def test_periodic_graph_matches_ase_at_cutoff():
+    from ase.neighborlist import primitive_neighbor_list
+
+    from cathamip.openmx.topology import pairs
+
+    # Include repeated images, atoms outside the primary cell, and a pair
+    # exactly at the strict cutoff.
+    atoms = bulk("Ni", "fcc", a=3.52, cubic=True).repeat((4, 2, 1))
+    atoms.cell[1, 0] += 1.2
+    atoms.positions[1] = [5.0, 0.0, 0.0]
+    atoms.positions[2] += atoms.cell[2] - atoms.cell[1]
+    cell, pos = atoms.cell.array, atoms.positions
+    i, j, shifts = primitive_neighbor_list(
+        "ijS", atoms.pbc, cell, pos, 5.0, self_interaction=False
+    )
+    order = np.lexsort((*shifts.T[::-1], shifts.any(axis=1), j, i))
+    actual = pairs(atoms.numbers, pos, cell, atoms.pbc, 5.0)
+    for result, reference in zip(actual, (i, j, shifts), strict=True):
+        np.testing.assert_array_equal(result, reference[order])
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_stress_in_cuda_graph():
+    from cathamip.calculator import CatHamIPCalculator, ase_inputs
+
+    model = CatHamIPCalculator(mode="efs", device="cuda").model
+    inputs, _, _ = ase_inputs(bulk("Si", "diamond", cubic=True), "cuda")
+    properties = ["energy", "forces", "stress"]
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        for _ in range(3):
+            model(inputs, properties)
+    torch.cuda.current_stream().wait_stream(stream)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph, stream=stream):
+        result = model(inputs, properties)
+    inputs.pos[0, 0] += 0.02
+    graph.replay()
+    expected = model(inputs, properties)
+    torch.testing.assert_close(result["stress"], expected["stress"], atol=1e-6, rtol=0)

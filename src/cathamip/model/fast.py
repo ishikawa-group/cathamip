@@ -7,7 +7,7 @@ from types import MethodType
 import torch
 from torch.nn import functional as F
 
-from .layers import ESENBlock, GateActivation
+from .layers import EdgeDegreeEmbedding, EdgeFrame, ESENBlock, GateActivation
 
 
 @lru_cache
@@ -24,7 +24,8 @@ def triton_available(device):
 
 def radial_product(x, weights):
     if (
-        x.is_cuda
+        not torch.compiler.is_compiling()
+        and x.is_cuda
         and x.dtype == weights.dtype == torch.float32
         and triton_available(x.device)
     ):
@@ -63,7 +64,8 @@ def gated_forward(self, gates, x):
     scalar, tensors = x.split((1, x.size(1) - 1), dim=1)
     weights = torch.sigmoid(gates).reshape(-1, self.lmax, self.channels)
     if (
-        self.fast_edge_groups is not None
+        not torch.compiler.is_compiling()
+        and self.fast_edge_groups is not None
         and tensors.is_cuda
         and tensors.dtype == weights.dtype == torch.float32
         and triton_available(x.device)
@@ -97,6 +99,20 @@ def use_fast(model):
             module.forward = MethodType(gated_forward, module)
         elif isinstance(module, ESENBlock):
             module.edge_messages = MethodType(edge_messages, module)
+
+
+def compile_inference(model, compile_model):
+    """Compile the shared layers and edge frames if compile_model is True.
+
+    Graph construction stays eager. compile_model accepts only False and True.
+    """
+    if not isinstance(compile_model, bool):
+        raise TypeError("compile_model must be False or True")
+    if not compile_model:
+        return
+    for module in model.modules():
+        if isinstance(module, (EdgeFrame, EdgeDegreeEmbedding, ESENBlock)):
+            module.compile(dynamic=True, fullgraph=True)
 
 
 def _batched_radial_outputs(

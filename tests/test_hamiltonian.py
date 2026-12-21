@@ -134,3 +134,19 @@ def test_mulliken_charge_dos_and_d_center(calc):
     atoms.translate([0.27, -0.51, 0.33])
     shifted = calc.get_electronic_structure(atoms, kpts=(3, 3, 3))
     assert shifted.get_d_band_center() == pytest.approx(center, abs=5e-5)
+
+
+def test_delta_h_orbital_order(calc):
+    from cathamip.calculator import ase_inputs
+    from cathamip.openmx.topology import BASIS
+
+    atoms = Atoms("HNiO", positions=[[0, 0, 0], [1.6, 0, 0], [3.4, 0, 0]])
+    graph, pairs, _ = ase_inputs(atoms, "cpu", with_h=True, with_efs_graph=False)
+    dense = calc.spin_model.base(graph, ["delta_h"], pairs)["delta_h"].numpy()
+    compact = calc.get_delta_h(atoms)
+    for a, b, full, block in zip(
+        compact["i"], compact["j"], dense, compact["blocks"], strict=True
+    ):
+        rows = BASIS[atoms.numbers[a]]["slots"]
+        cols = BASIS[atoms.numbers[b]]["slots"]
+        np.testing.assert_array_equal(block, full[np.ix_(rows, cols)])

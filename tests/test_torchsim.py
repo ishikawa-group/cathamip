@@ -96,3 +96,21 @@ def test_stress_has_energy_derivative_sign_volume_and_shear():
         atol=2e-7,
         rtol=0,
     )
+
+
+def test_compiled_batches(monkeypatch):
+    compile_module = torch.nn.Module.compile
+
+    def trace(module, **kwargs):
+        compile_module(module, backend="eager", **kwargs)
+
+    monkeypatch.setattr(torch.nn.Module, "compile", trace)
+    model = CatHamIPTorchSim(compile_model=True)
+    eager = CatHamIPTorchSim()
+    cell = bulk("Si", "diamond", a=5.43, cubic=True)
+    cell.positions[0] += [0.07, -0.02, 0.03]
+    for count in (1, 3, 1):
+        state = ts.io.atoms_to_state(
+            [cell.copy() for _ in range(count)], device=model.device, dtype=model.dtype
+        )
+        torch.testing.assert_close(model(state), eager(state), rtol=0, atol=1e-6)

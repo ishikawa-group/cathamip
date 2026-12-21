@@ -114,13 +114,16 @@ class EdgeFrame(torch.nn.Module):
     """
 
     points: torch.Tensor
-    order: torch.Tensor
+    block_indices: torch.Tensor
 
     def __init__(self, lmax: int, mmax: int) -> None:
         super().__init__()
         if not 0 <= mmax <= lmax:
             raise ValueError("Require 0 <= mmax <= lmax")
         self.lmax, self.mmax = int(lmax), int(mmax)
+        self.harmonics = o3.SphericalHarmonics(
+            list(range(self.lmax + 1)), normalize=False, normalization="component"
+        )
         points = _sphere_points(2 * (2 * self.lmax + 1)).to(torch.get_default_dtype())
         self.register_buffer("points", points, persistent=False)
         for degree in range(self.lmax + 1):
@@ -132,8 +135,17 @@ class EdgeFrame(torch.nn.Module):
             )
         order, m_sizes = m_major_layout(self.lmax, self.mmax)
         self.m_sizes = m_sizes
+        # Map the retained rows of each diagonal block directly to m-major
+        # storage. Each entry has a unique destination, including for m = 0.
+        self.n_rows = len(order)
+        row = {coefficient: i for i, coefficient in enumerate(order)}
+        size = (self.lmax + 1) ** 2
+        indices = []
+        for degree in range(self.lmax + 1):
+            span = range(degree**2, (degree + 1) ** 2)
+            indices.extend(row[i] * size + j for i in span if i in row for j in span)
         self.register_buffer(
-            "order", torch.tensor(order, dtype=torch.long), persistent=False
+            "block_indices", torch.tensor(indices, dtype=torch.long), persistent=False
         )
 
     def rotation(self, vectors: torch.Tensor) -> torch.Tensor:
@@ -145,23 +157,29 @@ class EdgeFrame(torch.nn.Module):
     def wigner_blocks(self, rotation: torch.Tensor) -> list[torch.Tensor]:
         """``D^l`` for l = 0 .. lmax: ``[E, 2l+1, 2l+1]``."""
         rotated = torch.einsum("eij,kj->eki", rotation, self.points)  # [E, K, 3]
+        # Higher-degree harmonics reuse the lower-degree polynomials. Share
+        # their evaluation and derivative graph across all degrees.
+        degrees = list(range(self.lmax + 1))
+        samples = self.harmonics(rotated)
         blocks = []
-        for degree in range(self.lmax + 1):
-            sampled = o3.spherical_harmonics(
-                degree, rotated, normalize=False, normalization="component"
-            )
+        for degree, sampled in enumerate(
+            samples.split([2 * l + 1 for l in degrees], -1)
+        ):
             pinv = getattr(self, f"pinv_{degree}")
-            blocks.append(torch.einsum("mk,ekn->enm", pinv, sampled))
+            blocks.append(torch.einsum("mk,ekn->enm", pinv, sampled.contiguous()))
         return blocks
 
     def forward(self, vectors: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         blocks = self.wigner_blocks(self.rotation(vectors))
         size = (self.lmax + 1) ** 2
-        full = vectors.new_zeros((vectors.shape[0], size, size))
+        rows = []
         for degree, block in enumerate(blocks):
-            span = slice(degree * degree, (degree + 1) * (degree + 1))
-            full[:, span, span] = block
-        wigner = full.index_select(1, self.order)
+            m = min(degree, self.mmax)
+            rows.append(block[:, degree - m : degree + m + 1].flatten(1))
+        packed = vectors.new_zeros((len(vectors), self.n_rows * size))
+        values = torch.cat(rows, dim=1).to(vectors.dtype)
+        packed.index_copy_(1, self.block_indices, values)
+        wigner = packed.view(len(vectors), self.n_rows, size)
         return wigner, wigner.transpose(1, 2)
 
 
@@ -264,6 +282,10 @@ class SO3Linear(torch.nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = torch.einsum("nmi,moi->nmo", x, self.weight.index_select(0, self.degree))
+        if torch.compiler.is_compiling():
+            # The degree stride of the transposed batched product depends on
+            # the number of atoms. Keep it fixed across the scalar split.
+            out = out.contiguous()
         return torch.cat([out[:, :1, :] + self.bias, out[:, 1:, :]], dim=1)
 
 

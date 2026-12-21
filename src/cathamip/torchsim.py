@@ -6,6 +6,7 @@ from torch_sim.models.interface import ModelInterface
 from torch_sim.neighbors import torch_nl_linked_cell
 
 from .calculator import CatHamIPCalculator
+from .model.fast import compile_inference
 from .model.network import Graph
 from .openmx.topology import pairs
 
@@ -25,6 +26,7 @@ class CatHamIPTorchSim(ModelInterface):
         d3_damping="bj",
         d3_three_body=False,
         d3_cutoff=14.0,
+        compile_model=False,
     ):
         """Load a registered model (default "cathamip_pbe_v1_ft") or a weights file.
 
@@ -33,6 +35,8 @@ class CatHamIPTorchSim(ModelInterface):
         Both default to True. dispersion=True adds the PBE-D3 correction (default False).
         d3_damping selects "bj" (default) or "zero" damping. d3_three_body enables
         the three-body term (default False). d3_cutoff defaults to 14.0 Å.
+        Set compile_model=True to compile the shared layers and edge rotations
+        with torch.compile. The first call incurs compilation overhead.
         """
         super().__init__()
         if dtype not in (torch.float32, torch.float64):
@@ -51,6 +55,7 @@ class CatHamIPTorchSim(ModelInterface):
         # Preserve the precision of per-element reference energies e0 in the floating-point buffer.
         if dtype == torch.float64:
             self.model.double()
+        compile_inference(self.model, compile_model)
         self._device = next(self.model.parameters()).device
         self._dtype = dtype
         self._compute_stress = compute_stress
