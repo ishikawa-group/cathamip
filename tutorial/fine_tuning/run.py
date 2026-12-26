@@ -1,5 +1,6 @@
 """Fine-tune the collinear model and compare predictions with OpenMX for each split."""
 
+import argparse
 import csv
 import json
 from pathlib import Path
@@ -77,6 +78,11 @@ def plot(split, before, after, dest):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--device", default="cpu", help="PyTorch device, e.g., cpu or cuda:0"
+    )
+    device = torch.device(parser.parse_args().device)
     torch.set_num_threads(2)
     steps = np.arange(1, 21)
     water = [
@@ -97,12 +103,14 @@ def main():
         output,
         model=MODEL,
         epochs=5,
-        learning_rate=1e-4,
+        device=device,
+        lr=1e-4,
+        fit_energy_shift=True,
         seed=SEED,
     )
     print(f"Fine-tuning: {perf_counter() - start:.1f} s")
-    original = CatHamIPCalculator(model=MODEL, moment_gate="hard")
-    tuned = CatHamIPCalculator(model=output, moment_gate="hard")
+    original = CatHamIPCalculator(model=MODEL, device=device, moment_gate="hard")
+    tuned = CatHamIPCalculator(model=output, device=device, moment_gate="hard")
     rows = []
     for name, group in records.items():
         before, after = evaluate(original, group), evaluate(tuned, group)
@@ -122,11 +130,14 @@ def main():
                 }
             )
     with (dest / "mae.csv").open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
     summary = {
         "starting_model": MODEL,
+        "energy_shift_eV": torch.load(output, map_location="cpu", weights_only=True)[
+            "energy_shift_eV"
+        ],
         "seed": SEED,
         "steps": {key: v.tolist() for key, v in split.items()},
         "history": history,

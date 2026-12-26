@@ -43,9 +43,10 @@ def check_atomic_data(species, data_path):
 
 @dataclass
 class OpenMXRecord:
-    """One periodic structure. E, F, and stress (positive in tension) are in ASE units.
+    """One structure in a 3D cell. E, F, and stress (positive in tension) are in ASE units.
 
-    Stress uses Voigt order xx, yy, zz, yz, xz, xy. H↑, H↓ and H₀ (Ha)
+    Stress uses Voigt order xx, yy, zz, yz, xz, xy. Fine-tuning uses stress
+    only for fully periodic structures. H↑, H↓ and H₀ (Ha)
     and S are flattened in representative PAO pair order.
     """
 
@@ -60,8 +61,8 @@ class OpenMXRecord:
 
     def __post_init__(self):
         atoms = self.atoms
-        if not len(atoms) or not atoms.pbc.all() or atoms.cell.rank != 3:
-            raise ValueError("EFSH records require atoms in a fully periodic 3D cell")
+        if not len(atoms) or atoms.cell.rank != 3:
+            raise ValueError("EFSH records require atoms in a 3D cell")
         if np.shape(self.forces) != (len(atoms), 3) or np.shape(self.stress) != (6,):
             raise ValueError(
                 "Expected one force vector per atom and six Voigt stress components"
@@ -89,6 +90,7 @@ class OpenMXRecord:
             numbers=self.atoms.numbers,
             positions=self.atoms.positions,
             cell=self.atoms.cell.array,
+            pbc=self.atoms.pbc,
             energy=self.energy,
             forces=self.forces,
             stress=self.stress,
@@ -107,7 +109,7 @@ class OpenMXRecord:
                 numbers=data["numbers"],
                 positions=data["positions"],
                 cell=data["cell"],
-                pbc=True,
+                pbc=data.get("pbc", True),
             )
             return cls(
                 atoms,

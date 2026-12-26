@@ -1,6 +1,6 @@
 # Fine-tuning on a short H₂O molecular dynamics trajectory
 
-The example contains 20 water structures sampled at 0.5 fs intervals, with OpenMX total energies E, forces F, stress, and spin-polarized Hamiltonians H. Fine-tune the distributed `cathamip_pbe_v1_ft` model on a CPU and compare predictions before and after fine-tuning on the same structures. [Bundled data](data/) · [Script](run.py)
+The example contains 20 water structures sampled at 0.5 fs intervals, with OpenMX total energies E, forces F, stress, and spin-polarized Hamiltonians H. Fine-tune the distributed `cathamip_pbe_v1_ft` model on a CPU or CUDA GPU and compare predictions before and after fine-tuning on the same structures. [Bundled data](data/) · [Script](run.py)
 
 ## Run with the bundled data
 
@@ -9,6 +9,8 @@ Run the command below from the repository root. The bundled NPZ records and mode
 ```sh
 uv run --locked --extra plot python tutorial/fine_tuning/run.py
 ```
+
+Append `--device cuda` or `--device cuda:0` to train and evaluate on a CUDA GPU. The default is `cpu`.
 
 The script shuffles the MD step numbers with random seed 42 and splits them into 16 training, 2 validation, and 2 test structures. It trains for 5 epochs on the training structures and saves the weights from the epoch with the lowest validation loss. The test structures are used only for the final plots and statistics. Load the weights saved by the script with the following code.
 
@@ -137,25 +139,48 @@ records = {name: [water[step - 1] for step in group] for name, group in split.it
 The script updates the weights using the training structures and saves the weights from the epoch with the lowest validation loss. The test structures are used only for the final evaluation.
 
 ```python
+import torch
 from cathamip import CatHamIPCalculator, finetune
+from cathamip.fine_tuning import parity_values
 
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 history = finetune(
     records["train"],
     records["val"],
     "water.pt",
     model=model,
     epochs=5,
-    learning_rate=1e-4,
+    device=device,
+    lr=1e-4,
+    fit_energy_shift=True,
     energy_weight=1,
     force_weight=1,
-    stress_weight=1,
+    stress_weight=0.1,
     h_weight=1,
     seed=42,
 )
-calc = CatHamIPCalculator(model="water.pt")  # Use the fine-tuned weights
+offsets = torch.load("water.pt", map_location="cpu", weights_only=True)[
+    "energy_shift_eV"
+]
+calc = CatHamIPCalculator(model="water.pt", device=device)
+reference, prediction = parity_values(calc, records["test"][0])["forces"]
 ```
 
-The shared graph neural network (GNN) weights stay fixed. Fine-tuning updates the atomic energy MLP, the linear maps for on-site and intersite orbital blocks, and the spin-splitting readout. Force and stress errors contribute to these updates through derivatives of the energy with respect to atomic positions and strain.
+Pass a string or `torch.device` as `device`. The `lr` argument sets the Adam learning rate and defaults to `1e-4`. Existing calls using `learning_rate` also work. Both training and validation accept a list or a map-style PyTorch dataset. For example, to read records with energies already on the model scale one at a time, use the following dataset.
+
+```python
+class Structures(torch.utils.data.Dataset):
+    def __init__(self, paths):
+        self.paths = list(paths)
+
+    def __len__(self):
+        return len(self.paths)
+
+    def __getitem__(self, index):
+        return OpenMXRecord.load(self.paths[index])
+```
+
+Adam updates the weights once per structure. The shared graph neural network (GNN) weights stay fixed. Fine-tuning updates the atomic energy MLP, the linear maps for on-site and intersite orbital blocks, and the spin-splitting readout. Force and stress errors contribute to these updates through derivatives of the energy with respect to atomic positions and strain.
 
 ## Energy origins for E and H
 
@@ -166,6 +191,15 @@ E_{\mathrm{target}} = E_{\mathrm{OpenMX}} + \sum_i
 \left(E^0_{\mathrm{model},i}-E^0_{\mathrm{OpenMX},i}\right).
 ```
 
+With `fit_energy_shift=True` (the default), `finetune` fits the remaining energy difference using only the training structures before the first optimizer step. For each structure $`i`$, let $`r_i`$ be the target total energy minus the starting model's prediction in eV. Let $`A_{iz}`$ count atoms of element $`z`$ in that structure. The fit uses ridge regression with a unit penalty.
+
+```math
+(A^{\mathsf T} A + I)\,\delta = A^{\mathsf T} r, \qquad
+E^0_z \leftarrow E^0_z + \delta_z .
+```
+
+The offsets change the model's atomic reference energies (`e0`). Keep the aligned targets from step 3 for validation and testing. The checkpoint stores the offsets in eV by element symbol under `energy_shift_eV`. For this trajectory, the fit adds 0.06621 eV per H atom and 0.03310 eV per O atom, or 0.16551 eV per water molecule. The offset is constant for a fixed composition, so its derivatives with respect to positions and strain are zero. To keep the starting reference energies, pass `fit_energy_shift=False`. Setting `energy_weight=0` also skips the fit.
+
 For each spin, the Hamiltonian target is the self-consistent Hamiltonian minus $`H_0`$ for the same atomic configuration. In a nonorthogonal PAO basis, shifting the energy origin changes H by a term proportional to the overlap matrix S. A single coefficient is therefore fitted for the two spin channels in each structure, and the corresponding component is subtracted from the prediction.
 
 ```math
@@ -174,16 +208,26 @@ c = \frac{\sum_{s,p} D_{s,p} S_p}{2\sum_p S_p^2}, \qquad
 D^{\mathrm{aligned}}_s = D_s - c S .
 ```
 
-The index $`s`$ denotes spin and $`p`$ indexes the matrix elements of the representative PAO blocks. Only one of each pair of transposed intersite blocks is used. H₂O has six blocks and 374 elements per spin. For each structure, the loss is the weighted sum of the mean squared errors for E, all force components, the six stress components, and ΔH for both spins.
+The index $`s`$ denotes spin and $`p`$ indexes the matrix elements of the representative PAO blocks. Only one of each pair of transposed intersite blocks is used. H₂O has six blocks and 374 elements per spin. For each structure, the loss is a weighted sum over E, F, stress, and ΔH. E per atom (eV/atom), the force components (eV/Å), and the six stress components (GPa) use twice the Huber loss with $`\delta = 0.1`$, averaged over the components. ΔH uses the mean squared error over both spins in eV. The default weights are 1 for E, F, and ΔH and 0.1 for stress.
+
+```math
+2h_{\delta}(x) =
+\begin{cases}
+x^2, & |x| \le \delta, \\
+2\delta\,(|x| - \delta/2), & |x| > \delta.
+\end{cases}
+```
+
+For records with nonperiodic directions, training and `parity_values` omit stress.
 
 ## Reading the plots
 
-The horizontal axis gives OpenMX values and the vertical axis gives CatHamIP predictions. The dashed line marks exact agreement. Each plot overlays predictions before (×) and after (+) fine-tuning. Units are eV/atom for E, eV/Å for F, GPa for stress (positive in tension), and eV for ΔH after aligning the energy origin. Stress is normalized by the volume of the entire cell, including the vacuum. [Training](outputs/parity_train.png) · [Validation](outputs/parity_val.png) · [Test](outputs/parity_test.png)
+The horizontal axis gives OpenMX values and the vertical axis gives CatHamIP predictions. The dashed line marks exact agreement. Each plot shows the starting model before fitting the offsets (×) and the saved model after fine-tuning (+). Units are eV/atom for E, eV/Å for F, GPa for stress (positive in tension), and eV for ΔH after aligning the energy origin. Stress is normalized by the volume of the entire cell, including the vacuum. [Training](outputs/parity_train.png) · [Validation](outputs/parity_val.png) · [Test](outputs/parity_test.png)
 
 ![Energy, force, stress, and Hamiltonian parity plots for the two test structures](outputs/parity_test.png)
 
-The mean absolute error (MAE) for each quantity is calculated over all components used in the plots. The JSON file also records the MD steps in each split and the loss at each epoch. [MAEs (CSV)](outputs/mae.csv) · [Steps, losses, and MAEs (JSON)](outputs/mae.json)
+The mean absolute error (MAE) for each quantity is calculated over all components used in the plots. The JSON file also records the fitted offsets, the MD steps in each split, and the loss at each epoch. [MAEs (CSV)](outputs/mae.csv) · [Steps, losses, and MAEs (JSON)](outputs/mae.json)
 
-In the bundled example, the validation loss was lowest at epoch 5. For the two test structures, fine-tuning reduced the energy MAE from 0.0599 to 0.00246 eV/atom, the force MAE from 0.121 to 0.0292 eV/Å, and the ΔH MAE over both spin channels from 47.9 to 14.8 meV.
+In the bundled example, the validation loss was lowest at epoch 5. For the two test structures, fine-tuning reduced the energy MAE from 0.0599 to 0.000154 eV/atom, the force MAE from 0.121 to 0.0208 eV/Å, the stress MAE from 0.0158 to 0.00224 GPa, and the ΔH MAE over both spin channels from 47.9 to 14.8 meV.
 
 This example demonstrates the fine-tuning procedure on 20 structures from a water trajectory.

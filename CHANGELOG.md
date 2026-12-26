@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.8] - 2026-12-27
+
+- Use twice the Huber loss with `delta=0.1` for energy per atom, forces, and stress in `finetune`. Set the default `stress_weight` to 0.1 and keep the mean squared error for ΔH.
+- Fit per-element reference energy offsets from training data before fine-tuning by default. Save the offsets in the checkpoint and skip the fit when `fit_energy_shift=False` or `energy_weight=0`.
+- Support CPU and CUDA fine-tuning and parity evaluation for collinear and spin-degenerate models. Accept `device` and `lr` in `finetune` and preserve the `learning_rate` keyword.
+- Reuse shared node features during fine-tuning and track higher-order derivatives through the CUDA gate and radial products for force and stress losses.
+- Preserve periodic boundary conditions in OpenMX records and include stress for fully periodic structures.
+
 ## [0.0.7] - 2026-12-22
 
 - Speed up energy, force, stress, and Hamiltonian predictions by evaluating spherical harmonics for all degrees together and placing the required rotation coefficients directly in the edge frame.

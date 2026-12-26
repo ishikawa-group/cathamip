@@ -115,8 +115,8 @@ class SpinModel(nn.Module):
         self.spin = SpinSplitting(**config["spin"])
         self.moment = MomentReadout(**config["moment"])
 
-    def forward(self, graph, pairs, overlap, moment_gate):
-        mean, features = self.base.ham(graph, pairs)
+    def forward(self, graph, pairs, overlap, moment_gate, *, node_features=None):
+        mean, features = self.base.ham(graph, pairs, node_features=node_features)
         z = graph.z[pairs.atoms]
         moments = self.moment(features, z, moment_gate)
         pos = graph.pos[pairs.atoms]

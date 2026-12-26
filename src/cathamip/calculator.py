@@ -428,7 +428,7 @@ class CatHamIPCalculator(Calculator):
             None if moments is None else moments.cpu().numpy(),
         )
 
-    def _compact_blocks(self, graph, pairs, z, overlap_values):
+    def _compact_blocks(self, graph, pairs, z, overlap_values, *, node_features=None):
         slots = torch.as_tensor(orbital_mask(z), device=self.device)
         mask = slots[pairs.i, :, None] & slots[pairs.j, None, :]
 
@@ -438,13 +438,17 @@ class CatHamIPCalculator(Calculator):
             return blocks[mask]
 
         if self.spin_model is None:
-            mean = compact(self.model(graph, ["delta_h"], pairs)["delta_h"])
+            # JointModel.forward evaluates the Hamiltonian without gradients.
+            blocks, _ = self.model.ham(graph, pairs, node_features=node_features)
+            mean = compact(blocks)
             return mean, torch.zeros_like(mean), None
         overlap = graph.pos.new_zeros(mask.shape)
         overlap[mask] = torch.as_tensor(
             overlap_values, dtype=overlap.dtype, device=self.device
         )
-        mean, diff, moments = self.spin_model(graph, pairs, overlap, self.moment_gate)
+        mean, diff, moments = self.spin_model(
+            graph, pairs, overlap, self.moment_gate, node_features=node_features
+        )
         return compact(mean), compact(diff), moments
 
     def get_delta_h(self, atoms=None):

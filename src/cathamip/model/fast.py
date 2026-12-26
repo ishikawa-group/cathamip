@@ -1,4 +1,4 @@
-"""Contiguous SO(2) blocks and optional CUDA FP32 kernels for energies and first derivatives."""
+"""Contiguous SO(2) blocks and optional CUDA FP32 kernels for energies and derivatives."""
 
 from functools import lru_cache
 from importlib.util import find_spec
@@ -72,7 +72,7 @@ def gated_forward(self, gates, x):
     ):
         from ._gate_kernel import product
 
-        gated = product(tensors, weights, self.fast_edge_groups)
+        gated = product(tensors, weights, self.fast_edge_groups, self.gate_index)
     else:
         gated = tensors * weights.index_select(1, self.gate_index)
     return torch.cat((F.silu(scalar), gated), dim=1)

@@ -75,17 +75,22 @@ def launch(x, w, groups, mode, g=None):
 
 class _Gate(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, w, groups):
+    def forward(ctx, x, w, groups, index):
         ctx.groups = groups
-        ctx.save_for_backward(x, w)
+        ctx.save_for_backward(x, w, index)
         return launch(x, w, groups, 0)[0]
 
     @staticmethod
     def backward(ctx, g):
-        x, w = ctx.saved_tensors
+        x, w, index = ctx.saved_tensors
+        # Record the derivative itself for force and stress losses.
+        if torch.is_grad_enabled():
+            dx = g * w.index_select(1, index)
+            dw = torch.zeros_like(w).index_add(1, index, g * x)
+            return dx, dw, None, None
         dx, dw = launch(x, w, ctx.groups, 1, g)
-        return dx, dw, None
+        return dx, dw, None, None
 
 
-def product(x, w, groups):
-    return _Gate.apply(x, w, groups)
+def product(x, w, groups, index):
+    return _Gate.apply(x, w, groups, index)

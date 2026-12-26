@@ -93,7 +93,7 @@ HARTREE_EV = 27.211386024367243  # ase.units.Hartree
 def representative_pairs(z, pos, cell, pbc):
     """On-site blocks first, then one directed edge for each pair of opposite edges (calculator order)."""
     n = len(z)
-    if n >= 64:
+    if n >= 16:
         i, j, t = _tree_pairs(z, np.asarray(pos), np.asarray(cell), pbc)
     else:
         i, j, t = pairs(z, pos, cell, pbc)

@@ -76,6 +76,9 @@ class _Radial(torch.autograd.Function):
     @staticmethod
     def backward(ctx, g):
         x, w = ctx.saved_tensors
+        # Record the derivative itself for force and stress losses.
+        if torch.is_grad_enabled():
+            return g * w.unsqueeze(1), (g * x).sum(dim=1)
         return run_kernel(x, w, 1, g)
 
 

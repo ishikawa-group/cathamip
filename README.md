@@ -45,6 +45,23 @@ The pip distribution includes weights only for the default fine-tuned model, `ca
 
 The default is `mode="efsh"`. Choose `"efs"` to compute only energy, forces, and stress (EFS), or `"h"` to compute only the electronic structure.
 
+## Fine-tuning
+
+Use `finetune` with lists or map-style PyTorch datasets of `OpenMXRecord` objects. The [fine-tuning tutorial](tutorial/fine_tuning/) shows how to prepare the records and align energy references. Pass a PyTorch device or a device string to train on a GPU. The default is `"cpu"`.
+
+```python
+from cathamip import CatHamIPCalculator, finetune
+from cathamip.fine_tuning import parity_values
+
+history = finetune(train, val, "tuned.pt", device="cuda", lr=1e-4, epochs=5)
+calc = CatHamIPCalculator("tuned.pt", device="cuda")
+reference, prediction = parity_values(calc, val[0])["forces"]
+```
+
+By default, `finetune` first fits a reference energy offset for each element using only the training structures. It adds these offsets to the model's atomic reference energies and records them in the checkpoint under `energy_shift_eV`. Set `fit_energy_shift=False` to keep the starting reference energies. The fit is also skipped when `energy_weight=0`.
+
+The loss applies twice the Huber loss with `delta=0.1` to energy per atom (eV/atom), forces (eV/Å), and stress (GPa), and the mean squared error to ΔH (eV). The default weights are `energy_weight=1`, `force_weight=1`, `stress_weight=0.1`, and `h_weight=1`.
+
 ## TorchSim
 
 The TorchSim interface requires Python 3.12 or later and PyTorch 2.13 or later. Install it with `pip install -e ".[torchsim]"`. TorchSim 0.8.0 was tested with the configuration above.
